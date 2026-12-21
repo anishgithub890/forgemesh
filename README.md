@@ -396,3 +396,19 @@ includes the entry module at depth zero, the worker at depth one, and its
 utility at depth two. The entry and worker form a cycle. Computed imports
 and runtime name binding are outside the static analysis.
 [NetworkX directed multigraphs](https://networkx.org/documentation/stable/reference/classes/multidigraph.html)
+
+## Day 026 code chunking
+
+```sh
+uv run --locked python -m examples.day026_code_chunking
+uv run --locked python -m examples.day026_code_chunking --max-lines 2 --overlap 0
+uv run --locked python -m unittest discover -s tests -p test_code_chunking.py -v
+```
+
+The offline demo compares overlapping line windows with Python declaration
+chunks. Oversized declarations split at statement boundaries where possible
+and carry their signature on every piece. Docstrings remain in the source
+text, and a statement that exceeds the line budget splits on physical lines.
+Malformed Python uses marked fallback windows. Every chunk has a stable ID,
+a text digest, and a start-inclusive, end-exclusive byte range into the pinned
+file. The fixture uses UTF-8 and CRLF to exercise exact byte provenance.
