@@ -289,3 +289,18 @@ blocks inherited environment variables, and caps collected output at 8 KiB.
 `--check-timeout` and `--check-cancel` exercise process-group termination.
 `sandbox-exec` is deprecated. This backend is for the checked-in fixtures only.
 [macOS sandbox-exec manual](https://keith.github.io/xcode-man-pages/sandbox-exec.1.html)
+
+## Day 019 independent verification
+
+```sh
+uv run --locked python -m examples.day019_independent_tests
+uv run --locked python -m unittest discover -s tests -p test_verification.py -v
+```
+
+On macOS, the lab runs one independent pytest grader against two approved
+statistics fixtures. The baseline reproduces the empty-input failure and the
+candidate fixes it while preserving the nonempty-input regression check. The
+report pins the base commit, diff digest, grader revision, failure IDs, and
+captured output digests. `--delete-test` rejects a proposed test removal before
+execution. `--candidate-timeout` reports incomplete evidence as `inconclusive`.
+[pytest JUnit reports](https://docs.pytest.org/en/stable/how-to/output.html#creating-junitxml-format-files)

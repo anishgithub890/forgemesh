@@ -1,5 +1,7 @@
 """Execute fixed, checked-in pytest fixtures under a local sandbox profile."""
 
+import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import math
@@ -11,16 +13,20 @@ import subprocess
 import sys
 import sysconfig
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 from typing import Literal, Protocol
+from xml.etree import ElementTree
+
+from forgemesh.verification_fixture import GRADER_SOURCES, GRADER_TESTS
 
 
 SANDBOX_EXEC = Path("/usr/bin/sandbox-exec")
 MAX_OUTPUT_BYTES = 8192
-APPROVED_PROFILES = frozenset({"pytest-fixture", "pytest-timeout-fixture"})
+APPROVED_PROFILES = frozenset({"pytest-fixture", "pytest-timeout-fixture", *GRADER_SOURCES})
+PYTEST_FLAGS = ("-q", "-s", "-p", "no:cacheprovider", "-p", "no:logging", "-c", "pytest.ini")
 
 FIXTURE_TESTS = '''\
 import errno
@@ -63,19 +69,25 @@ def test_waits_for_cancellation():
 
 RUNNER = '''\
 import resource
+import os
 import sys
 
 resource.setrlimit(resource.RLIMIT_FSIZE, (65536, 65536))
 sys.path.append(sys.argv[1])
 import pytest
-raise SystemExit(pytest.main([
-    "-q", "-s", "-p", "no:cacheprovider", "-p", "no:logging", "-c", "pytest.ini", "test_fixture.py",
-]))
+sys.path.insert(0, os.getcwd())
+raise SystemExit(pytest.main(sys.argv[2:]))
 '''
 
 
 class SandboxUnavailable(RuntimeError):
     """The approved fixture cannot be run with the available isolation backend."""
+
+
+@dataclass(frozen=True)
+class CheckResult:
+    test_id: str
+    outcome: Literal["passed", "failed", "skipped", "error"]
 
 
 @dataclass(frozen=True)
@@ -85,6 +97,7 @@ class ExecutionResult:
     duration_seconds: float
     output: str
     output_truncated: bool
+    checks: tuple[CheckResult, ...] | None = None
 
 
 class SandboxExecutor(Protocol):
@@ -94,11 +107,47 @@ class SandboxExecutor(Protocol):
         ...
 
 
-def _sandbox_profile(workspace: Path, scratch: Path, python: Path, runtime: Path, packages: Path) -> str:
+def grader_revision() -> str:
+    payload = json.dumps({
+        "runner": RUNNER, "flags": PYTEST_FLAGS, "grader": GRADER_TESTS,
+        "sources": GRADER_SOURCES, "pytest": importlib.metadata.version("pytest"),
+        "python": platform.python_version(),
+        "executor_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+    }, sort_keys=True)
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _read_checks(report: Path) -> tuple[CheckResult, ...] | None:
+    try:
+        root = ElementTree.parse(report).getroot()
+    except (OSError, ElementTree.ParseError):
+        return None
+    checks = []
+    for case in root.iter("testcase"):
+        name = case.get("name")
+        if not name:
+            return None
+        if case.find("error") is not None:
+            outcome = "error"
+        elif case.find("failure") is not None:
+            outcome = "failed"
+        elif case.find("skipped") is not None:
+            outcome = "skipped"
+        else:
+            outcome = "passed"
+        checks.append(CheckResult(name, outcome))
+    return tuple(checks)
+
+
+def _sandbox_profile(
+    workspace: Path, scratch: Path, python: Path, runtime: Path, packages: Path, grader: Path | None,
+) -> str:
     readable = (
         workspace, runtime, packages, Path("/System/Library"), Path("/usr/lib"),
         Path("/usr/share/icu"), Path("/usr/share/terminfo"),
     )
+    if grader is not None:
+        readable = (*readable, grader)
     subpaths = " ".join(f"(subpath {json.dumps(str(path))})" for path in readable)
     ancestors = sorted({parent for path in (workspace, runtime, packages, python) for parent in path.parents})
     metadata = " ".join(f"(literal {json.dumps(str(path))})" for path in ancestors)
@@ -187,16 +236,30 @@ class MacOSFixtureExecutor:
             (root / "outside-sentinel.txt").write_text("outside fixture", encoding="utf-8")
             (workspace / "fixture.txt").write_text("synthetic fixture\n", encoding="utf-8")
             (workspace / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
-            (workspace / "test_fixture.py").write_text(
-                SLOW_TEST if profile == "pytest-timeout-fixture" else FIXTURE_TESTS, encoding="utf-8"
-            )
+            grader = None
+            report = scratch / "junit.xml"
+            if profile in GRADER_SOURCES:
+                grader = root / "grader"
+                grader.mkdir()
+                test_file = grader / "test_independent_stats.py"
+                test_file.write_text(GRADER_TESTS, encoding="utf-8")
+                (workspace / "stats.py").write_text(GRADER_SOURCES[profile], encoding="utf-8")
+                pytest_args = [*PYTEST_FLAGS, "--junitxml", str(report), str(test_file)]
+            else:
+                (workspace / "test_fixture.py").write_text(
+                    SLOW_TEST if profile == "pytest-timeout-fixture" else FIXTURE_TESTS, encoding="utf-8"
+                )
+                pytest_args = [*PYTEST_FLAGS, "test_fixture.py"]
             (workspace / "runner.py").write_text(RUNNER, encoding="utf-8")
             command = [
-                str(SANDBOX_EXEC), "-p", _sandbox_profile(workspace, scratch, python, runtime, packages),
-                str(python), "-I", "-S", "-B", str(workspace / "runner.py"), str(packages),
+                str(SANDBOX_EXEC), "-p", _sandbox_profile(workspace, scratch, python, runtime, packages, grader),
+                str(python), "-I", "-S", "-B", str(workspace / "runner.py"), str(packages), *pytest_args,
             ]
             env = {
                 "HOME": str(scratch), "TMPDIR": str(scratch), "TERM": "dumb",
                 "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
             }
-            return _run_process(command, workspace, env, timeout_seconds, cancel)
+            result = _run_process(command, workspace, env, timeout_seconds, cancel)
+            if grader is not None and result.exit_code in (0, 1):
+                return replace(result, checks=_read_checks(report))
+            return result
