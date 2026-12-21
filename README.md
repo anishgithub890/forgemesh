@@ -258,3 +258,18 @@ hash, and change counts. ForgeMesh checks the headers and hunk sizes, then runs
 `git apply --check` on a temporary copy. The source and snapshot stay unchanged.
 Pass `--forbidden-path` to verify rejection with exit status `1`.
 [Git patch checks](https://git-scm.com/docs/git-apply#Documentation/git-apply.txt---check)
+
+## Day 017 Git review export
+
+```sh
+review_dir=$(mktemp -d /tmp/forgemesh-review.XXXXXX)
+uv run --locked python -m examples.day017_git_integration --output "$review_dir/review.zip"
+unzip -p "$review_dir/review.zip" manifest.json
+unzip -p "$review_dir/review.zip" candidate.patch
+```
+
+The offline demo creates a synthetic Git repository and exports a ZIP with the
+base manifest and exact reviewed patch. The exporter checks the source commit,
+worktree, and reviewed diff hash before publishing the archive. Choose a new
+output path outside the source checkout. Pass `--stale-base` or
+`--stale-candidate` to exercise rejection with exit status `1`.
