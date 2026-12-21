@@ -173,3 +173,16 @@ The final two commands check the running local Ollama server and live inference.
 If a selected model is missing, `doctor` exits with status `1` and prints the
 exact `ollama pull` command for that tag. Use the Day 009 report for the model
 digest and runtime manifest. [Typer commands](https://typer.tiangolo.com/tutorial/commands/)
+
+## Day 011 read-only agent architecture
+
+```sh
+uv run --locked python examples/day011_agent_architecture.py
+uv run --locked python -m unittest discover -s tests -p test_agent.py -v
+```
+
+The offline demo uses a scripted model and synthetic source text held in memory.
+The application validates each proposal, permits one fixture search, and passes
+the recorded observation back to the model before accepting a finish action.
+Pass `--unknown-action` to verify rejection with exit status `1` and an empty
+action history.
