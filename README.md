@@ -331,3 +331,18 @@ relative path, byte size, and SHA-256. The current inventory excludes ignored
 and deleted paths, binary blobs, blocked paths, and unsupported extensions.
 `--previous` pins the commit before the deletion and includes the older source
 file. [Git tree listing](https://git-scm.com/docs/git-ls-tree)
+
+## Day 022 Python AST
+
+```sh
+uv run --locked python -m examples.day022_python_ast
+uv run --locked python -m unittest discover -s tests -p test_python_ast.py -v
+```
+
+The offline demo indexes Python declarations from the same pinned commit and
+verified file bytes used by the repository inventory. It reports qualified
+function and class names, normalized signatures, decorators, and source spans
+with one-based lines and zero-based UTF-8 byte columns. Malformed Python yields
+a diagnostic and approximate windows of up to 20 lines. The fixture also
+includes TypeScript to exercise the Python-only filter.
+[Python AST documentation](https://docs.python.org/3.12/library/ast.html)
