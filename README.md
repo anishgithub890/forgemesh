@@ -472,3 +472,19 @@ contribute to term frequency, and an empty query returns no matches. The demo
 compares scores and rankings with BM25S using the same tokens and parameters.
 [Lucene BM25](https://lucene.apache.org/core/9_12_3/core/org/apache/lucene/search/similarities/BM25Similarity.html)
 [BM25S variants](https://github.com/xhluca/bm25s#variants)
+
+## Day 030 rank fusion
+
+```sh
+uv run --locked python -m examples.day030_rank_fusion
+uv run --locked python -m examples.day030_rank_fusion --limit 1
+uv run --locked python -m unittest discover -s tests -p test_rank_fusion.py -v
+uv run --locked python -m examples.day030_rank_fusion --live
+```
+
+The offline demo combines dense, BM25, and exact-symbol ranks over the same
+pinned chunks. The dense channel uses deterministic vectors by default, and
+`--live` uses the local Ollama embedding model. Reciprocal rank fusion adds
+`1 / (60 + rank)` for each channel that found the chunk. Duplicate appearances
+in a channel contribute only at their first position, and tied scores sort
+by chunk ID. The report shows the contributing ranks and source ranges.
