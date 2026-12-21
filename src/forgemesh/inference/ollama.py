@@ -16,6 +16,12 @@ from forgemesh.inference.errors import (
 
 OLLAMA_HOST = "127.0.0.1"
 OLLAMA_PORT = 11434
+CHAT_TEMPLATE_TOKEN_ALLOWANCE = 32
+
+
+def _estimate_prompt_tokens(prompt: str) -> int:
+    """Estimate a conservative budget for a single Qwen chat message."""
+    return len(prompt.encode("utf-8")) + CHAT_TEMPLATE_TOKEN_ALLOWANCE
 
 
 class OllamaClient:
@@ -44,6 +50,15 @@ class OllamaClient:
             raise self._model_unavailable()
 
     def generate(self, prompt: str) -> Generation:
+        input_budget = self.settings.context_size - self.settings.max_output_tokens
+        estimated_tokens = _estimate_prompt_tokens(prompt)
+        if estimated_tokens > input_budget:
+            raise ValueError(
+                f"Prompt exceeds the input budget: estimated {estimated_tokens} tokens "
+                f"including chat formatting, with {input_budget} available. "
+                "Shorten the prompt, increase FORGEMESH_CONTEXT_SIZE, "
+                "or reduce FORGEMESH_MAX_OUTPUT_TOKENS."
+            )
 
         payload = {
             "model": self.settings.model,

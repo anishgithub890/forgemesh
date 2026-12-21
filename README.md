@@ -48,5 +48,11 @@ The `ask` command exercises real generation. A finished response reports
 Both commands accept `--model` to override `FORGEMESH_MODEL`. The selected model
 must be installed in local Ollama.
 
+`ask` reserves the output limit inside the context window before sending the
+request. Its conservative input estimate uses UTF-8 bytes plus a 32-token
+allowance for the current single-message chat template. This can reject some
+prompts that the model tokenizer would fit. The `input_tokens` field in a
+successful response is the count reported by Ollama.
+
 The CLI exits with `0` on success, `1` on an inference failure, an unavailable
 model, or incomplete generation, and `2` on invalid input or configuration.

@@ -73,6 +73,19 @@ class TestOllamaClient(unittest.TestCase):
         self.assertIsNone(result.input_tokens)
         self.assertIsNone(result.output_tokens)
 
+    def test_generate_accepts_prompt_at_estimated_input_budget(self):
+        self.respond({"model": self.settings.model, "message": {"content": "Hello"}})
+        # 488 four-byte characters plus 32 chat tokens and 64 output tokens.
+        self.client.generate("🙂" * 488)
+
+        self.connection.request.assert_called_once()
+
+    def test_generate_rejects_oversized_unicode_prompt_before_connecting(self):
+        with self.assertRaisesRegex(ValueError, "estimated 1988 tokens.*1984 available"):
+            self.client.generate("🙂" * 489)
+
+        self.connect.assert_not_called()
+
     def test_connect_failure_and_disconnect(self):
         for cause in (ConnectionRefusedError(), RemoteDisconnected()):
             with self.subTest(cause=type(cause)):
