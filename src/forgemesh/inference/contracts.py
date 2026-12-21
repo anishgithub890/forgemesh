@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import Protocol
 
 
 @dataclass(frozen=True)
@@ -13,3 +14,9 @@ class Generation:
     @property
     def complete(self) -> bool:
         return self.finish_reason == "stop"
+
+
+class ModelClient(Protocol):
+
+    def generate(self, prompt: str) -> Generation:
+        ...
