@@ -3,9 +3,10 @@
 import hashlib
 import os
 import re
+import stat
 import subprocess
 from collections.abc import Collection, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -41,6 +42,35 @@ class Snapshot:
     root: Path
     commit: str
     files: tuple[FileRef, ...]
+
+    def read_text(self, path: str) -> str:
+        """Read verified bytes from a regular file in the snapshot manifest."""
+        _check_path(path)
+        reference = next((file for file in self.files if file.path == path), None)
+        if reference is None:
+            raise SnapshotError("Requested path is not in the snapshot manifest.")
+
+        directories = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        parts = path.split("/")
+        try:
+            with ExitStack() as stack:
+                parent = os.open(self.root, directories)
+                stack.callback(os.close, parent)
+                for part in parts[:-1]:
+                    parent = os.open(part, directories, dir_fd=parent)
+                    stack.callback(os.close, parent)
+                fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+                with os.fdopen(fd, "rb") as source:
+                    info = os.fstat(source.fileno())
+                    if not stat.S_ISREG(info.st_mode) or info.st_size != reference.size_bytes:
+                        raise SnapshotError("Snapshot file no longer matches its manifest.")
+                    data = source.read(min(reference.size_bytes, MAX_FILE_BYTES) + 1)
+        except OSError as error:
+            raise SnapshotError("Snapshot file cannot be opened as a regular file.") from error
+
+        if len(data) != reference.size_bytes or hashlib.sha256(data).hexdigest() != reference.sha256:
+            raise SnapshotError("Snapshot file no longer matches its manifest.")
+        return data.decode("utf-8")
 
 
 def _git_environment() -> dict[str, str]:

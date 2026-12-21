@@ -229,3 +229,18 @@ Selected paths must be regular tracked UTF-8 files up to 256 KiB. The exporter
 rejects dirty worktrees, selected symlinks and submodules, blocked paths, and
 repositories with configured external Git clean filters. Pass `--dirty` to see
 the synthetic worktree rejection and exit status `1`. [Git tree listing](https://git-scm.com/docs/git-ls-tree) · [Git object reads](https://git-scm.com/docs/git-cat-file)
+
+## Day 015 code search
+
+```sh
+uv run --locked python -m examples.day015_code_search
+uv run --locked python -m unittest discover -s tests -p test_snapshot_tools.py -v
+```
+
+The offline demo lists, reads, and searches the selected snapshot files. Reads
+and matches include the source commit, relative path, SHA-256, and inclusive
+one-based line range. Literal mode matches substrings. Identifier mode uses word
+boundaries, so a query for `total` skips `subtotal`. The registry caps result
+counts and bytes. On macOS and Linux, the reader opens paths relative to the
+snapshot directory without following symlinks and verifies the file hash before
+returning text. Pass `--traversal` to see the rejection and exit status `1`.
