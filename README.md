@@ -362,3 +362,19 @@ formatting, including quotes. Malformed Python and an incompatible grammar
 produce diagnostics with approximate line windows. The adapter parses each
 file from scratch. [Python bindings](https://github.com/tree-sitter/py-tree-sitter)
 [Python grammar](https://github.com/tree-sitter/tree-sitter-python)
+
+## Day 024 symbol table
+
+```sh
+uv run --locked python -m examples.day024_symbol_table
+uv run --locked python -m examples.day024_symbol_table outer --path src/symbols.py
+uv run --locked python -m examples.day024_symbol_table Counter.read
+uv run --locked python -m unittest discover -s tests -p test_symbol_table.py -v
+```
+
+The offline demo resolves exact lexical names from the pinned Tree-sitter
+index. Every declaration has a key containing the repository ID, commit,
+path, and source span. The default query returns both declarations named
+`outer`. Add an exact repository-relative path to narrow the matches.
+`Counter.read` shows how to look up a method by its lexical name. The table
+returns every match when a name is repeated.
