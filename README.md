@@ -273,3 +273,19 @@ base manifest and exact reviewed patch. The exporter checks the source commit,
 worktree, and reviewed diff hash before publishing the archive. Choose a new
 output path outside the source checkout. Pass `--stale-base` or
 `--stale-candidate` to exercise rejection with exit status `1`.
+
+## Day 018 isolated executor
+
+```sh
+uv sync --locked
+uv run --locked python -m examples.day018_isolated_executor
+uv run --locked python -m unittest discover -s tests -p test_executor.py -v
+```
+
+On macOS, the lab runs a fixed pytest fixture under `sandbox-exec`, with a
+scrubbed environment, loopback networking denied, and a writable scratch
+directory. It checks access to a synthetic sentinel outside the workspace,
+blocks inherited environment variables, and caps collected output at 8 KiB.
+`--check-timeout` and `--check-cancel` exercise process-group termination.
+`sandbox-exec` is deprecated. This backend is for the checked-in fixtures only.
+[macOS sandbox-exec manual](https://keith.github.io/xcode-man-pages/sandbox-exec.1.html)
