@@ -316,3 +316,18 @@ The macOS demo lets a scripted model search the pinned statistics fixture and
 propose a diff. The report includes the cited source, exact diff, independent
 baseline and candidate results, and a source checkout integrity check.
 `--finish-early` exercises an unresolved run with no patch or test evidence.
+
+## Day 021 repository inventory
+
+```sh
+uv run --locked python -m examples.day021_repository_inventory
+uv run --locked python -m examples.day021_repository_inventory --previous
+uv run --locked python -m unittest discover -s tests -p test_repository_inventory.py -v
+```
+
+The offline demo emits a versioned JSON inventory of selected paths at a full
+Git commit ID. Each eligible Python, JavaScript, or TypeScript file includes its
+relative path, byte size, and SHA-256. The current inventory excludes ignored
+and deleted paths, binary blobs, blocked paths, and unsupported extensions.
+`--previous` pins the commit before the deletion and includes the older source
+file. [Git tree listing](https://git-scm.com/docs/git-ls-tree)
