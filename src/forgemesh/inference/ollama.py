@@ -1,29 +1,52 @@
 import json
 import time
 from dataclasses import asdict
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPException, RemoteDisconnected
 
+from forgemesh.config import Settings
 from forgemesh.inference.contracts import Generation
+from forgemesh.inference.errors import (
+    InferenceConnectionError,
+    InferenceServerError,
+    InferenceTimeoutError,
+    InvalidInferenceResponseError,
+    ModelUnavailableError,
+)
+
+
+OLLAMA_HOST = "127.0.0.1"
+OLLAMA_PORT = 11434
 
 
 class OllamaClient:
 
-    def __init__(
-        self,
-        model: str = "qwen3:4b-instruct",
-        timeout: int = 120,
-        context_size: int = 4096,
-        max_output_tokens: int = 256,
-    ):
-        self.model = model
-        self.timeout = timeout
-        self.context_size = context_size
-        self.max_output_tokens = max_output_tokens
+    def __init__(self, settings: Settings | None = None):
+        self.settings = (
+            settings
+            if settings is not None
+            else Settings.from_env()
+        )
+
+    def check_model(self) -> None:
+        data = self._request_json("GET", "/api/tags")
+        models = data.get("models")
+        if not isinstance(models, list):
+            raise InvalidInferenceResponseError("Ollama returned an invalid model list.")
+
+        names = set()
+        for model in models:
+            name = model.get("name", model.get("model")) if isinstance(model, dict) else None
+            if not isinstance(name, str) or not name.strip():
+                raise InvalidInferenceResponseError("Ollama returned an invalid model entry.")
+            names.add(name)
+
+        if self.settings.model not in names:
+            raise self._model_unavailable()
 
     def generate(self, prompt: str) -> Generation:
 
         payload = {
-            "model": self.model,
+            "model": self.settings.model,
             "messages": [
                 {
                     "role": "user",
@@ -33,49 +56,86 @@ class OllamaClient:
             "stream": False,
             "think": False,
             "options": {
-                "num_ctx": self.context_size,
-                "num_predict": self.max_output_tokens,
+                "num_ctx": self.settings.context_size,
+                "num_predict": self.settings.max_output_tokens,
             },
         }
 
-        connection = HTTPConnection(
-            "127.0.0.1",
-            11434,
-            timeout=self.timeout,
+        start = time.perf_counter()
+        data = self._request_json("POST", "/api/chat", payload)
+        elapsed = time.perf_counter() - start
+
+        model = data.get("model")
+        message = data.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        finish_reason = data.get("done_reason")
+        input_tokens = data.get("prompt_eval_count")
+        output_tokens = data.get("eval_count")
+
+        if (
+            not isinstance(model, str)
+            or not model.strip()
+            or not isinstance(content, str)
+            or data.get("done", True) is not True
+            or (finish_reason is not None and not isinstance(finish_reason, str))
+            or (finish_reason == "stop" and not content.strip())
+            or any(
+                count is not None and (type(count) is not int or count < 0)
+                for count in (input_tokens, output_tokens)
+            )
+        ):
+            raise InvalidInferenceResponseError("Ollama returned an invalid chat response.")
+
+        return Generation(
+            model=model,
+            content=content,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            duration_seconds=round(elapsed, 3),
+            finish_reason=finish_reason,
         )
 
-        start = time.perf_counter()
-
+    def _request_json(
+        self, method: str, path: str, payload: dict | None = None
+    ) -> dict:
+        connection = HTTPConnection(
+            OLLAMA_HOST, OLLAMA_PORT, timeout=self.settings.timeout
+        )
+        body = None if payload is None else json.dumps(payload)
+        headers = {} if payload is None else {"Content-Type": "application/json"}
         try:
-            connection.request(
-                "POST",
-                "/api/chat",
-                body=json.dumps(payload),
-                headers={
-                    "Content-Type": "application/json"
-                },
-            )
-
+            connection.request(method, path, body=body, headers=headers)
             with connection.getresponse() as response:
+                if path == "/api/chat" and response.status == 404:
+                    raise self._model_unavailable()
                 if response.status != 200:
-                    raise RuntimeError(
-                        f"Ollama returned HTTP {response.status}"
-                    )
-
+                    raise InferenceServerError(f"Ollama returned HTTP {response.status}.")
                 data = json.loads(response.read())
-
+        except TimeoutError as error:
+            raise InferenceTimeoutError(
+                f"Ollama timed out (socket timeout {self.settings.timeout}s). "
+                "Check server load or adjust FORGEMESH_TIMEOUT."
+            ) from error
+        except (RemoteDisconnected, OSError) as error:
+            raise InferenceConnectionError(
+                f"Could not communicate with Ollama at {OLLAMA_HOST}:{OLLAMA_PORT}. "
+                "Check that the local server is running."
+            ) from error
+        except (HTTPException, ValueError, RecursionError) as error:
+            raise InvalidInferenceResponseError(
+                "Ollama returned an invalid HTTP or JSON response."
+            ) from error
         finally:
             connection.close()
 
-        elapsed = time.perf_counter() - start
+        if not isinstance(data, dict) or "error" in data:
+            raise InvalidInferenceResponseError("Ollama returned an invalid response object.")
+        return data
 
-        return Generation(
-            model=data["model"],
-            content=data["message"]["content"],
-            input_tokens=data.get("prompt_eval_count"),
-            output_tokens=data.get("eval_count"),
-            duration_seconds=round(elapsed, 3),
-            finish_reason=data.get("done_reason"),
+    def _model_unavailable(self) -> ModelUnavailableError:
+        return ModelUnavailableError(
+            f"Model {self.settings.model} is unavailable in local Ollama. "
+            f"Run `ollama pull {self.settings.model}` or use --model with an installed approved tag."
         )
 
 

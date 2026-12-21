@@ -1,0 +1,22 @@
+class InferenceError(RuntimeError):
+    """A failure while communicating with or running an inference backend."""
+
+
+class InferenceConnectionError(InferenceError):
+    """The connection to the backend could not be opened or was lost."""
+
+
+class InferenceTimeoutError(InferenceError):
+    """A backend socket operation exceeded its timeout."""
+
+
+class ModelUnavailableError(InferenceError):
+    """The requested model is unavailable to the backend."""
+
+
+class InvalidInferenceResponseError(InferenceError):
+    """The backend returned a response that violates its API contract."""
+
+
+class InferenceServerError(InferenceError):
+    """The backend reported an HTTP error."""
