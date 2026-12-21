@@ -3,6 +3,7 @@ from collections.abc import Generator
 from pydantic import ValidationError
 
 from forgemesh.inference.contracts import (
+    AsyncModelClient,
     Generation,
     ModelClient,
     StreamingModelClient,
@@ -20,6 +21,11 @@ class AskService:
     def ask(self, prompt: str) -> Generation:
         _validate_prompt(prompt)
         return self.client.generate(prompt)
+
+
+async def ask_async(client: AsyncModelClient, prompt: str) -> Generation:
+    _validate_prompt(prompt)
+    return await client.generate(prompt)
 
 
 def stream_ask(

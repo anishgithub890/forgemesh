@@ -124,3 +124,17 @@ and a glossary lookup backed by an in-memory fixture. The registry checks the
 tool name, call ID, and arguments before invoking the registered handler. The
 observation returns the original call ID so the model can associate it with the
 proposal. Each round prints the proposal, observation, and scripted reply.
+
+## Day 008 async inference
+
+```sh
+uv run --locked forgemesh ask "Define a cache hit in one short sentence." --async --json
+```
+
+`--async` uses HTTPX for buffered text or JSON responses. `FORGEMESH_TIMEOUT`
+sets the total HTTP request deadline in this mode, including receipt of the
+response body. Synchronous commands use the per-socket timeout described above.
+Async transport, HTTP, and response errors use the same CLI error reporting.
+A timeout exits with status `1`. Pressing **Ctrl-C** while waiting closes the
+local request, prints `ForgeMesh interrupted.`, and exits with status `130`.
+Both paths leave stdout empty. The adapter makes a single request per invocation.

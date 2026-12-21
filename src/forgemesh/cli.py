@@ -1,4 +1,5 @@
 import argparse
+import asyncio
 import json
 import platform
 import sys
@@ -7,11 +8,11 @@ from collections.abc import Generator
 from contextlib import closing
 from dataclasses import asdict
 
-from forgemesh.application.ask import AskService, ask_structured, stream_ask
+from forgemesh.application.ask import AskService, ask_async, ask_structured, stream_ask
 from forgemesh.config import APPROVED_MODELS, Settings
 from forgemesh.inference.contracts import Generation
 from forgemesh.inference.errors import InferenceError, InvalidInferenceResponseError
-from forgemesh.inference.ollama import OllamaClient
+from forgemesh.inference.ollama import AsyncOllamaClient, OllamaClient
 
 
 def _print_stream(
@@ -46,6 +47,9 @@ def main() -> int:
 
     ask_parser = subparsers.add_parser("ask", help="Ask the local Qwen model")
     ask_parser.add_argument("prompt")
+    ask_parser.add_argument(
+        "--async", dest="async_mode", action="store_true", help="Use async HTTP for buffered answers"
+    )
     output_formats = ask_parser.add_mutually_exclusive_group()
     output_formats.add_argument("--json", action="store_true")
     output_formats.add_argument("--stream", action="store_true", help="Display text as it arrives")
@@ -58,6 +62,8 @@ def main() -> int:
         command_parser.add_argument("--model", choices=sorted(APPROVED_MODELS))
 
     args = parser.parse_args()
+    if args.command == "ask" and args.async_mode and (args.stream or args.structured):
+        ask_parser.error("--async supports text and --json output only")
     first_text_seconds = None
 
     try:
@@ -65,25 +71,28 @@ def main() -> int:
             model_override=args.model,
         )
 
-        client = OllamaClient(settings=settings)
         if args.command == "doctor":
             print(f"Platform: {platform.system()} {platform.machine()}")
             print(f"Model: {settings.model}")
             print(f"Socket timeout: {settings.timeout}s")
             print(f"Context size: {settings.context_size} tokens")
             print(f"Output limit: {settings.max_output_tokens} tokens")
-            client.check_model()
+            OllamaClient(settings=settings).check_model()
             print("Ollama is reachable and the configured model is listed.")
             return 0
 
-        if args.structured:
-            message = ask_structured(client, args.prompt)
-            print(message.model_dump_json(indent=2))
-            return 0
-        if args.stream:
-            result, first_text_seconds = _print_stream(stream_ask(client, args.prompt))
+        if args.async_mode:
+            result = asyncio.run(ask_async(AsyncOllamaClient(settings), args.prompt))
         else:
-            result = AskService(client).ask(args.prompt)
+            client = OllamaClient(settings=settings)
+            if args.structured:
+                message = ask_structured(client, args.prompt)
+                print(message.model_dump_json(indent=2))
+                return 0
+            if args.stream:
+                result, first_text_seconds = _print_stream(stream_ask(client, args.prompt))
+            else:
+                result = AskService(client).ask(args.prompt)
 
     except ValueError as error:
         print(

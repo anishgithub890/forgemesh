@@ -4,7 +4,7 @@ import os
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from forgemesh.cli import main
 from forgemesh.inference.contracts import Generation
@@ -191,3 +191,26 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(stdout, "")
         self.assertIn("Prompt cannot be empty", stderr)
         self.client.generate.assert_not_called()
+
+    def test_async_mode_preserves_the_json_envelope(self):
+        with patch("forgemesh.cli.AsyncOllamaClient") as make_client:
+            make_client.return_value.generate = AsyncMock(return_value=Generation(
+                "qwen3:4b-instruct", "Hi", 2, 1, 0.1, "stop"
+            ))
+            status, stdout, stderr = self.run_cli("ask", "Hi", "--async", "--json")
+
+        self.assertEqual(status, 0)
+        self.assertEqual(json.loads(stdout)["content"], "Hi")
+        self.assertTrue(json.loads(stdout)["complete"])
+        self.assertEqual(stderr, "")
+        make_client.return_value.generate.assert_awaited_once_with("Hi")
+        self.make_client.assert_not_called()
+
+    def test_async_timeout_exits_without_printing_a_result(self):
+        with patch("forgemesh.cli.AsyncOllamaClient") as make_client:
+            make_client.return_value.generate = AsyncMock(side_effect=InferenceTimeoutError("Timed out"))
+            status, stdout, stderr = self.run_cli("ask", "Hi", "--async", "--json")
+
+        self.assertEqual(status, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("Timed out", stderr)

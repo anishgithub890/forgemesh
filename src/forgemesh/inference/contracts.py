@@ -25,6 +25,12 @@ class ModelClient(Protocol):
         ...
 
 
+class AsyncModelClient(Protocol):
+
+    async def generate(self, prompt: str) -> Generation:
+        ...
+
+
 class StreamingModelClient(Protocol):
 
     def stream(self, prompt: str) -> Generator[str | Generation, None, None]:

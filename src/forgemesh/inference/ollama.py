@@ -1,9 +1,12 @@
+import asyncio
 import json
 import time
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from http.client import HTTPConnection, HTTPException, HTTPResponse, RemoteDisconnected
+
+import httpx
 
 from forgemesh.config import Settings
 from forgemesh.inference.contracts import Generation
@@ -24,6 +27,95 @@ CHAT_TEMPLATE_TOKEN_ALLOWANCE = 32
 def _estimate_prompt_tokens(prompt: str) -> int:
     """Estimate a conservative budget for a single Qwen chat message."""
     return len(prompt.encode("utf-8")) + CHAT_TEMPLATE_TOKEN_ALLOWANCE
+
+
+def _chat_payload(settings: Settings, prompt: str, *, stream: bool) -> dict:
+    input_budget = settings.context_size - settings.max_output_tokens
+    estimated_tokens = _estimate_prompt_tokens(prompt)
+    if estimated_tokens > input_budget:
+        raise ValueError(
+            f"Prompt exceeds the input budget: estimated {estimated_tokens} tokens "
+            f"including chat formatting, with {input_budget} available. "
+            "Shorten the prompt, increase FORGEMESH_CONTEXT_SIZE, "
+            "or reduce FORGEMESH_MAX_OUTPUT_TOKENS."
+        )
+
+    return {
+        "model": settings.model,
+        "messages": [
+            {
+                "role": "user",
+                "content": prompt,
+            }
+        ],
+        "stream": stream,
+        "think": False,
+        "options": {
+            "num_ctx": settings.context_size,
+            "num_predict": settings.max_output_tokens,
+        },
+    }
+
+
+def _message_content(data: dict) -> str:
+    message = data.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str):
+        raise InvalidInferenceResponseError("Ollama returned an invalid chat response.")
+    return content
+
+
+def _generation_result(data: dict, content: str, elapsed: float) -> Generation:
+    model = data.get("model")
+    finish_reason = data.get("done_reason")
+    input_tokens = data.get("prompt_eval_count")
+    output_tokens = data.get("eval_count")
+
+    if (
+        not isinstance(model, str)
+        or not model.strip()
+        or data.get("done", True) is not True
+        or (finish_reason is not None and not isinstance(finish_reason, str))
+        or (finish_reason == "stop" and not content.strip())
+        or any(
+            count is not None and (type(count) is not int or count < 0)
+            for count in (input_tokens, output_tokens)
+        )
+    ):
+        raise InvalidInferenceResponseError("Ollama returned an invalid chat response.")
+
+    return Generation(
+        model=model,
+        content=content,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        duration_seconds=round(elapsed, 3),
+        finish_reason=finish_reason,
+    )
+
+
+def _decode_response(body: bytes) -> dict:
+    try:
+        data = json.loads(body)
+    except (ValueError, RecursionError) as error:
+        raise InvalidInferenceResponseError("Ollama returned invalid JSON.") from error
+    if not isinstance(data, dict) or "error" in data:
+        raise InvalidInferenceResponseError("Ollama returned an invalid response object.")
+    return data
+
+
+def _model_unavailable(model: str) -> ModelUnavailableError:
+    return ModelUnavailableError(
+        f"Model {model} is unavailable in local Ollama. "
+        f"Run `ollama pull {model}` or use --model with an installed approved tag."
+    )
+
+
+def _check_status(status: int, path: str, model: str) -> None:
+    if path == "/api/chat" and status == 404:
+        raise _model_unavailable(model)
+    if status != 200:
+        raise InferenceServerError(f"Ollama returned HTTP {status}.")
 
 
 class OllamaClient:
@@ -49,20 +141,20 @@ class OllamaClient:
             names.add(name)
 
         if self.settings.model not in names:
-            raise self._model_unavailable()
+            raise _model_unavailable(self.settings.model)
 
     def generate(self, prompt: str, *, schema: dict | None = None) -> Generation:
-        payload = self._chat_payload(prompt, stream=False)
+        payload = _chat_payload(self.settings, prompt, stream=False)
         if schema is not None:
             payload["format"] = schema
             payload["options"]["temperature"] = 0
         start = time.perf_counter()
         data = self._request_json("POST", "/api/chat", payload)
         elapsed = time.perf_counter() - start
-        return self._generation_result(data, self._message_content(data), elapsed)
+        return _generation_result(data, _message_content(data), elapsed)
 
     def stream(self, prompt: str) -> Generator[str | Generation, None, None]:
-        payload = self._chat_payload(prompt, stream=True)
+        payload = _chat_payload(self.settings, prompt, stream=True)
         fragments: list[str] = []
         start = time.perf_counter()
 
@@ -76,91 +168,24 @@ class OllamaClient:
                 if type(data.get("done")) is not bool:
                     raise InvalidInferenceResponseError("Ollama returned an invalid stream event.")
 
-                text = self._message_content(data)
+                text = _message_content(data)
                 if text:
                     fragments.append(text)
                     yield text
                 if data["done"]:
                     elapsed = time.perf_counter() - start
-                    result = self._generation_result(data, "".join(fragments), elapsed)
+                    result = _generation_result(data, "".join(fragments), elapsed)
                     break
             else:
                 raise InvalidInferenceResponseError("Ollama stream ended before its final event.")
 
         yield result
 
-    def _chat_payload(self, prompt: str, *, stream: bool) -> dict:
-        input_budget = self.settings.context_size - self.settings.max_output_tokens
-        estimated_tokens = _estimate_prompt_tokens(prompt)
-        if estimated_tokens > input_budget:
-            raise ValueError(
-                f"Prompt exceeds the input budget: estimated {estimated_tokens} tokens "
-                f"including chat formatting, with {input_budget} available. "
-                "Shorten the prompt, increase FORGEMESH_CONTEXT_SIZE, "
-                "or reduce FORGEMESH_MAX_OUTPUT_TOKENS."
-            )
-
-        return {
-            "model": self.settings.model,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": prompt,
-                }
-            ],
-            "stream": stream,
-            "think": False,
-            "options": {
-                "num_ctx": self.settings.context_size,
-                "num_predict": self.settings.max_output_tokens,
-            },
-        }
-
-    @staticmethod
-    def _message_content(data: dict) -> str:
-        message = data.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(content, str):
-            raise InvalidInferenceResponseError("Ollama returned an invalid chat response.")
-        return content
-
-    @staticmethod
-    def _generation_result(data: dict, content: str, elapsed: float) -> Generation:
-        model = data.get("model")
-        finish_reason = data.get("done_reason")
-        input_tokens = data.get("prompt_eval_count")
-        output_tokens = data.get("eval_count")
-
-        if (
-            not isinstance(model, str)
-            or not model.strip()
-            or data.get("done", True) is not True
-            or (finish_reason is not None and not isinstance(finish_reason, str))
-            or (finish_reason == "stop" and not content.strip())
-            or any(
-                count is not None and (type(count) is not int or count < 0)
-                for count in (input_tokens, output_tokens)
-            )
-        ):
-            raise InvalidInferenceResponseError("Ollama returned an invalid chat response.")
-
-        return Generation(
-            model=model,
-            content=content,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            duration_seconds=round(elapsed, 3),
-            finish_reason=finish_reason,
-        )
-
     def _request_json(
         self, method: str, path: str, payload: dict | None = None
     ) -> dict:
         with self._open_response(method, path, payload) as response:
-            data = json.loads(response.read())
-        if not isinstance(data, dict) or "error" in data:
-            raise InvalidInferenceResponseError("Ollama returned an invalid response object.")
-        return data
+            return _decode_response(response.read())
 
     @contextmanager
     def _open_response(
@@ -174,10 +199,7 @@ class OllamaClient:
         try:
             connection.request(method, path, body=body, headers=headers)
             with connection.getresponse() as response:
-                if path == "/api/chat" and response.status == 404:
-                    raise self._model_unavailable()
-                if response.status != 200:
-                    raise InferenceServerError(f"Ollama returned HTTP {response.status}.")
+                _check_status(response.status, path, self.settings.model)
                 yield response
         except TimeoutError as error:
             raise InferenceTimeoutError(
@@ -196,11 +218,46 @@ class OllamaClient:
         finally:
             connection.close()
 
-    def _model_unavailable(self) -> ModelUnavailableError:
-        return ModelUnavailableError(
-            f"Model {self.settings.model} is unavailable in local Ollama. "
-            f"Run `ollama pull {self.settings.model}` or use --model with an installed approved tag."
-        )
+
+class AsyncOllamaClient:
+    def __init__(
+        self, settings: Settings, *, transport: httpx.AsyncBaseTransport | None = None
+    ) -> None:
+        self.settings = settings
+        self.transport = transport
+
+    async def generate(self, prompt: str) -> Generation:
+        payload = _chat_payload(self.settings, prompt, stream=False)
+        path = "/api/chat"
+        start = time.perf_counter()
+        try:
+            async with (
+                httpx.AsyncClient(
+                    base_url=f"http://{OLLAMA_HOST}:{OLLAMA_PORT}",
+                    timeout=self.settings.timeout,
+                    trust_env=False,
+                    transport=self.transport,
+                ) as client,
+                asyncio.timeout(self.settings.timeout),
+            ):
+                response = await client.post(path, json=payload)
+        except (TimeoutError, httpx.TimeoutException) as error:
+            raise InferenceTimeoutError(
+                f"Ollama timed out (async request limit {self.settings.timeout}s). "
+                "Check server load or adjust FORGEMESH_TIMEOUT."
+            ) from error
+        except (httpx.ProtocolError, httpx.DecodingError) as error:
+            raise InvalidInferenceResponseError("Ollama returned an invalid HTTP response.") from error
+        except httpx.RequestError as error:
+            raise InferenceConnectionError(
+                f"Could not communicate with Ollama at {OLLAMA_HOST}:{OLLAMA_PORT}. "
+                "Check that the local server is running."
+            ) from error
+
+        elapsed = time.perf_counter() - start
+        _check_status(response.status_code, path, self.settings.model)
+        data = _decode_response(response.content)
+        return _generation_result(data, _message_content(data), elapsed)
 
 
 if __name__ == "__main__":
