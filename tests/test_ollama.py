@@ -1,0 +1,178 @@
+import json
+import unittest
+from http.client import BadStatusLine, IncompleteRead, RemoteDisconnected
+from unittest.mock import patch
+
+from forgemesh.config import Settings
+from forgemesh.inference.errors import (
+    InferenceConnectionError,
+    InferenceError,
+    InferenceServerError,
+    InferenceTimeoutError,
+    InvalidInferenceResponseError,
+    ModelUnavailableError,
+)
+from forgemesh.inference.ollama import OllamaClient
+
+
+class TestOllamaClient(unittest.TestCase):
+    def setUp(self):
+        self.connect = self.enterContext(
+            patch("forgemesh.inference.ollama.HTTPConnection", autospec=True)
+        )
+        self.settings = Settings(timeout=3, context_size=2048, max_output_tokens=64)
+        self.client = OllamaClient(self.settings)
+        self.connection = self.connect.return_value
+        self.response = self.connection.getresponse.return_value.__enter__.return_value
+        self.response.status = 200
+
+    def respond(self, data):
+        self.response.read.return_value = json.dumps(data).encode()
+
+    def test_generate_sends_local_chat_request_and_normalizes_result(self):
+        self.respond({
+            "model": self.settings.model,
+            "message": {"content": "Hello"},
+            "done": True,
+            "done_reason": "stop",
+            "prompt_eval_count": 7,
+            "eval_count": 2,
+        })
+        with patch("forgemesh.inference.ollama.time.perf_counter", side_effect=[1, 1.125]):
+            result = self.client.generate("Hi")
+
+        self.connect.assert_called_once_with("127.0.0.1", 11434, timeout=3)
+        args, kwargs = self.connection.request.call_args
+        self.assertEqual(args, ("POST", "/api/chat"))
+        self.assertEqual(kwargs["headers"], {"Content-Type": "application/json"})
+        self.assertEqual(json.loads(kwargs["body"]), {
+            "model": self.settings.model,
+            "messages": [{"role": "user", "content": "Hi"}],
+            "stream": False,
+            "think": False,
+            "options": {"num_ctx": 2048, "num_predict": 64},
+        })
+        self.assertEqual(result.model, self.settings.model)
+        self.assertEqual(result.content, "Hello")
+        self.assertEqual((result.input_tokens, result.output_tokens), (7, 2))
+        self.assertEqual(result.duration_seconds, 0.125)
+        self.assertTrue(result.complete)
+        self.connection.close.assert_called_once_with()
+
+    def test_truncated_generation_and_optional_metadata(self):
+        self.respond({
+            "model": self.settings.model,
+            "message": {"content": ""},
+            "done": True,
+            "done_reason": "length",
+        })
+        result = self.client.generate("Hi")
+
+        self.assertFalse(result.complete)
+        self.assertEqual(result.finish_reason, "length")
+        self.assertIsNone(result.input_tokens)
+        self.assertIsNone(result.output_tokens)
+
+    def test_connect_failure_and_disconnect(self):
+        for cause in (ConnectionRefusedError(), RemoteDisconnected()):
+            with self.subTest(cause=type(cause)):
+                self.connection.request.side_effect = cause
+                self.connection.close.reset_mock()
+                with self.assertRaises(InferenceConnectionError) as caught:
+                    self.client.generate("Hi")
+                self.assertIsInstance(caught.exception, InferenceError)
+                self.assertIs(caught.exception.__cause__, cause)
+                self.connection.close.assert_called_once_with()
+
+    def test_timeout_classified_at_request_headers_and_body(self):
+        for operation in (self.connection.request, self.connection.getresponse, self.response.read):
+            with self.subTest(operation=operation):
+                operation.side_effect = TimeoutError()
+                self.connection.close.reset_mock()
+                try:
+                    with self.assertRaisesRegex(InferenceTimeoutError, "3s"):
+                        self.client.generate("Hi")
+                    self.connection.close.assert_called_once_with()
+                finally:
+                    operation.side_effect = None
+
+    def test_chat_404_is_model_unavailable(self):
+        self.response.status = 404
+        with self.assertRaisesRegex(ModelUnavailableError, self.settings.model):
+            self.client.generate("Hi")
+        self.connection.close.assert_called_once_with()
+
+    def test_other_http_errors(self):
+        self.response.status = 503
+        with self.assertRaisesRegex(InferenceServerError, "503"):
+            self.client.generate("Hi")
+
+        self.response.status = 404
+        with self.assertRaisesRegex(InferenceServerError, "404"):
+            self.client.check_model()
+
+    def test_invalid_http_response(self):
+        self.connection.getresponse.side_effect = BadStatusLine("invalid")
+        with self.assertRaises(InvalidInferenceResponseError):
+            self.client.generate("Hi")
+        self.connection.close.assert_called_once_with()
+
+    def test_truncated_http_body(self):
+        self.response.read.side_effect = IncompleteRead(b"{", 10)
+        with self.assertRaises(InvalidInferenceResponseError):
+            self.client.generate("Hi")
+        self.connection.close.assert_called_once_with()
+
+    def test_invalid_json_and_encoding(self):
+        for body in (b"{", b"\xff"):
+            with self.subTest(body=body):
+                self.response.read.return_value = body
+                self.connection.close.reset_mock()
+                with self.assertRaises(InvalidInferenceResponseError):
+                    self.client.generate("Hi")
+                self.connection.close.assert_called_once_with()
+
+    def test_invalid_chat_schema(self):
+        valid = {"model": self.settings.model, "message": {"content": "Hello"}}
+        invalid = (
+            None,
+            [],
+            {},
+            {**valid, "error": "runtime error"},
+            {**valid, "model": 4},
+            {**valid, "message": []},
+            {**valid, "message": {"content": None}},
+            {**valid, "done": False},
+            {**valid, "done_reason": 1},
+            {**valid, "prompt_eval_count": -1},
+            {**valid, "eval_count": True},
+            {**valid, "done_reason": "stop", "message": {"content": " "}},
+        )
+        for body in invalid:
+            with self.subTest(body=body):
+                self.respond(body)
+                with self.assertRaises(InvalidInferenceResponseError):
+                    self.client.generate("Hi")
+
+    def test_check_model_only_reads_inventory(self):
+        self.respond({"models": [{"name": self.settings.model}]})
+        self.client.check_model()
+
+        self.connection.request.assert_called_once_with(
+            "GET", "/api/tags", body=None, headers={}
+        )
+        self.connection.close.assert_called_once_with()
+
+    def test_check_model_requires_exact_configured_tag(self):
+        for models in ([], [{"name": "qwen3:4b"}]):
+            with self.subTest(models=models):
+                self.respond({"models": models})
+                with self.assertRaises(ModelUnavailableError):
+                    self.client.check_model()
+
+    def test_check_model_rejects_invalid_inventory(self):
+        for data in ({}, {"models": None}, {"models": [None]}, {"models": [{"name": 4}]}):
+            with self.subTest(data=data):
+                self.respond(data)
+                with self.assertRaises(InvalidInferenceResponseError):
+                    self.client.check_model()

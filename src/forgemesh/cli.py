@@ -1,9 +1,12 @@
 import argparse
 import json
+import platform
 import sys
 from dataclasses import asdict
 
 from forgemesh.application.ask import AskService
+from forgemesh.config import APPROVED_MODELS, Settings
+from forgemesh.inference.errors import InferenceError
 from forgemesh.inference.ollama import OllamaClient
 
 
@@ -18,37 +21,45 @@ def main() -> int:
         required=True,
     )
 
-    ask_parser = subparsers.add_parser(
-        "ask",
-        help="Ask the local AI model a question",
-    )
-
+    ask_parser = subparsers.add_parser("ask", help="Ask the local Qwen model")
     ask_parser.add_argument("prompt")
+    ask_parser.add_argument("--json", action="store_true")
 
-    ask_parser.add_argument(
-        "--model",
-        choices=[
-            "qwen3:4b-instruct",
-            "qwen3:4b",
-            "qwen3:4b-thinking",
-        ],
-        default="qwen3:4b-instruct",
+    doctor_parser = subparsers.add_parser(
+        "doctor", help="Check local Ollama and model availability"
     )
-
-    ask_parser.add_argument(
-        "--json",
-        action="store_true",
-    )
+    for command_parser in (ask_parser, doctor_parser):
+        command_parser.add_argument("--model", choices=sorted(APPROVED_MODELS))
 
     args = parser.parse_args()
 
     try:
-        client = OllamaClient(model=args.model)
-        service = AskService(client)
-        result = service.ask(args.prompt)
+        settings = Settings.from_env(
+            model_override=args.model,
+        )
 
-    except (ValueError, RuntimeError, OSError):
-        print("ForgeMesh inference failed.", file=sys.stderr)
+        client = OllamaClient(settings=settings)
+        if args.command == "doctor":
+            print(f"Platform: {platform.system()} {platform.machine()}")
+            print(f"Model: {settings.model}")
+            print(f"Socket timeout: {settings.timeout}s")
+            print(f"Context size: {settings.context_size} tokens")
+            print(f"Output limit: {settings.max_output_tokens} tokens")
+            client.check_model()
+            print("Ollama is reachable and the configured model is listed.")
+            return 0
+
+        result = AskService(client).ask(args.prompt)
+
+    except ValueError as error:
+        print(
+            f"Invalid input or configuration: {error}",
+            file=sys.stderr,
+        )
+        return 2
+
+    except InferenceError as error:
+        print(f"ForgeMesh inference failed: {error}", file=sys.stderr)
         return 1
 
     if args.json:

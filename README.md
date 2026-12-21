@@ -1,0 +1,52 @@
+# ForgeMesh
+
+ForgeMesh runs inference through Ollama on `127.0.0.1:11434` with approved local Qwen models. It uses no paid LLM APIs.
+
+## Local setup
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and [Ollama](https://ollama.com/download). From the ForgeMesh directory, create the Python 3.12 environment using the project lockfile.
+
+```sh
+uv python install 3.12
+uv sync --locked
+```
+
+If Ollama is already running locally, use the existing server. Otherwise, start it in a separate terminal and keep it open.
+
+```sh
+OLLAMA_HOST=127.0.0.1:11434 OLLAMA_NO_CLOUD=1 ollama serve
+```
+
+In the project terminal, install the default model if `ollama list` does not show `qwen3:4b-instruct`. The initial model download requires a network connection. See the [Ollama Qwen3 model tags](https://ollama.com/library/qwen3/tags).
+
+```sh
+ollama pull qwen3:4b-instruct
+```
+
+## Verify the setup
+
+```sh
+uv run --locked python -m unittest discover -s tests -v
+uv run --locked forgemesh doctor
+uv run --locked forgemesh ask "Explain REST APIs in two sentences." --json
+```
+
+The unit tests use test doubles and can run while Ollama is stopped. `doctor`
+prints the effective settings and checks whether Ollama lists the selected model.
+The `ask` command exercises real generation. A finished response reports
+`"finish_reason": "stop"` and `"complete": true`.
+
+## Configuration
+
+| Environment variable | Default | Accepted values |
+| --- | --- | --- |
+| `FORGEMESH_MODEL` | `qwen3:4b-instruct` | `qwen3:4b-instruct`, `qwen3:4b`, `qwen3:4b-thinking` |
+| `FORGEMESH_TIMEOUT` | `120` | 1–300 seconds per socket operation |
+| `FORGEMESH_CONTEXT_SIZE` | `4096` | 1,024–8,192 tokens |
+| `FORGEMESH_MAX_OUTPUT_TOKENS` | `256` | 1–2,048 tokens, below the context size |
+
+Both commands accept `--model` to override `FORGEMESH_MODEL`. The selected model
+must be installed in local Ollama.
+
+The CLI exits with `0` on success, `1` on an inference failure, an unavailable
+model, or incomplete generation, and `2` on invalid input or configuration.
