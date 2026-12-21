@@ -186,3 +186,18 @@ The application validates each proposal, permits one fixture search, and passes
 the recorded observation back to the model before accepting a finish action.
 Pass `--unknown-action` to verify rejection with exit status `1` and an empty
 action history.
+
+## Day 012 bounded loop
+
+```sh
+uv run --locked python examples/day012_bounded_loop.py
+uv run --locked python examples/day012_bounded_loop.py --repeat-search --max-steps 4
+uv run --locked python -m unittest discover -s tests -p test_agent_budget.py -v
+```
+
+The application caps model steps and reserves the final step for a finish
+decision. It checks a monotonic deadline between synchronous calls and can cap
+the model's reported input and output tokens. A response can arrive after a
+limit because the check is cooperative. A late or over-budget proposal is
+discarded before dispatch. `--repeat-search --max-steps 4` returns `unresolved`
+with `step_budget`, four proposals, three observations, and exit status `1`.
