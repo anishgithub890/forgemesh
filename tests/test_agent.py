@@ -39,7 +39,7 @@ class TestReadOnlyAgent(unittest.TestCase):
     def test_unknown_action_is_rejected_before_dispatch(self):
         client = Mock()
         for invalid_action in ({"type": "unknown"}, {**SEARCH, "tool": "write_file"}):
-            with self.subTest(action=invalid_action), patch("forgemesh.application.agent.ToolRegistry.dispatch") as dispatch:
+            with self.subTest(action=invalid_action), patch("forgemesh.application.workflow.loop.ToolRegistry.dispatch") as dispatch:
                 client.propose.reset_mock(return_value=True)
                 client.propose.return_value = proposed(invalid_action)
 
@@ -53,7 +53,7 @@ class TestReadOnlyAgent(unittest.TestCase):
     def test_second_search_is_left_unresolved_without_another_dispatch(self):
         client = Mock()
         client.propose.return_value = proposed(SEARCH)
-        with patch("forgemesh.application.agent.ToolRegistry.dispatch", autospec=True) as dispatch:
+        with patch("forgemesh.application.workflow.loop.ToolRegistry.dispatch", autospec=True) as dispatch:
             run = run_read_only(client, "Find the function.", FIXTURE)
 
         self.assertEqual(run.status, "unresolved")
@@ -69,3 +69,14 @@ class TestReadOnlyAgent(unittest.TestCase):
         self.assertEqual(run.status, "unresolved")
         self.assertEqual(run.detail, "Scripted timeout")
         self.assertFalse(run.actions)
+
+    def test_oversized_tool_result_is_rejected_before_reaching_the_model(self):
+        client = Mock()
+        client.propose.return_value = proposed(SEARCH)
+        fixture = {"contacts.py": "normalize_email" + "x" * 5000}
+
+        run = run_read_only(client, "Find the function.", fixture)
+
+        self.assertEqual((run.status, run.stop_reason), ("rejected", "tool_rejected"))
+        self.assertEqual(run.actions, ())
+        client.propose.assert_called_once()

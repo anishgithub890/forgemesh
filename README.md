@@ -201,3 +201,16 @@ the model's reported input and output tokens. A response can arrive after a
 limit because the check is cooperative. A late or over-budget proposal is
 discarded before dispatch. `--repeat-search --max-steps 4` returns `unresolved`
 with `step_budget`, four proposals, three observations, and exit status `1`.
+
+## Day 013 tool registry
+
+```sh
+uv run --locked python examples/day013_tool_registry.py
+uv run --locked python -m unittest discover -s tests -p test_tools.py -v
+```
+
+The offline demo exposes metadata for the allowed search and line-range read
+tools: description, schema, and byte limit. Both tools work on a supplied text
+fixture. Authorization and argument validation run before dispatch. Results
+over the byte limit are rejected before they become observations. Pass
+`--deny-read` to verify that a valid read proposal can be denied by the allowlist.

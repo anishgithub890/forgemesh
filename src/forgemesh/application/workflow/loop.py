@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from typing import Literal, Protocol
 
 from forgemesh.application.ask import parse_structured_generation
-from forgemesh.application.tools import ToolRegistry
+from forgemesh.application.tools import ToolAuthorizationError, ToolOutputLimitError, ToolRegistry
 from forgemesh.inference.contracts import (
     FinishAction,
     Generation,
@@ -39,7 +39,7 @@ class Action:
 
 StopReason = Literal[
     "step_budget", "time_budget", "token_budget", "token_usage_unavailable",
-    "invalid_proposal", "adapter_failure",
+    "invalid_proposal", "adapter_failure", "tool_rejected",
 ]
 
 
@@ -116,7 +116,10 @@ def run_loop(
         call = ToolCall(
             type="tool_call", call_id=f"read-{run.steps}", tool=proposal.tool, args=proposal.args.model_dump()
         )
-        observation = tools.dispatch(call.model_dump_json())
+        try:
+            observation = tools.dispatch(call.model_dump_json())
+        except (ToolAuthorizationError, ToolOutputLimitError) as error:
+            return replace(run, status="rejected", stop_reason="tool_rejected", detail=str(error))
         run = replace(run, actions=(*run.actions, Action(proposal, observation)))
 
     return stop("step_budget", "No model step remains for a finish decision.")
