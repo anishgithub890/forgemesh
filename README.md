@@ -532,3 +532,19 @@ The report separates the original target rank from its reranked position and
 records elapsed scoring time. The fixture keeps the fused inputs fixed across
 the scripted and live runs. [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
 [Qwen3 reranker GGUF](https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF)
+
+## Day 032 graph retrieval
+
+```sh
+uv run --locked python -m examples.day032_graph_retrieval
+uv run --locked python -m examples.day032_graph_retrieval --max-neighbors 1
+uv run --locked python -m examples.day032_graph_retrieval --symbol start --path src/graph_demo/entry.py
+uv run --locked python -m unittest discover -s tests -p test_graph_retrieval.py -v
+```
+
+The offline demo starts from an exact symbol and follows one incoming or
+outgoing call or reference edge. It checks repository and commit scope and
+returns one source chunk per neighboring declaration, capped at ten. Call
+edges sort before references, with outgoing edges first within each kind.
+Results include the edge direction, confidence, source range, and chunk digest.
+The fixture's module cycle never reaches a second hop.

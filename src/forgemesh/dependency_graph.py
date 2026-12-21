@@ -61,13 +61,14 @@ def _add_dependencies(
     symbols: SymbolTable,
 ) -> None:
     package = module if path.endswith("/__init__.py") else module.rpartition(".")[0]
+    scope = {"repo_id": graph.graph["repo_id"], "commit": graph.graph["commit"]}
     bindings: dict[str, set[tuple[str, str | None]]] = defaultdict(set)
     for node in tree.body:
         for local, target_module, member in _static_imports(node, package, modules):
             if target_module in modules:
                 target = modules[target_module]
                 bindings[local].add((target, member))
-                graph.add_edge(path, target, kind="import", confidence="static", span=_span(node))
+                graph.add_edge(path, target, kind="import", confidence="static", span=_span(node), **scope)
 
     callees = {node.func for node in ast.walk(tree) if isinstance(node, ast.Call)}
     for node in ast.walk(tree):
@@ -97,7 +98,7 @@ def _add_dependencies(
             graph.add_edge(
                 path, target, kind="call" if is_call else "reference",
                 confidence="heuristic" if is_call else "syntactic",
-                span=_span(node), target_symbol=matches[0].key,
+                span=_span(node), target_symbol=matches[0].key, **scope,
             )
 
 
