@@ -80,6 +80,16 @@ class TestOllamaClient(unittest.TestCase):
 
         self.connection.request.assert_called_once()
 
+    def test_structured_generation_sends_the_schema_without_streaming(self):
+        self.respond({"model": self.settings.model, "message": {"content": "{}"}})
+        schema = {"type": "object"}
+        self.client.generate("Hi", schema=schema)
+
+        request = json.loads(self.connection.request.call_args.kwargs["body"])
+        self.assertEqual(request["format"], schema)
+        self.assertIs(request["stream"], False)
+        self.assertEqual(request["options"]["temperature"], 0)
+
     def test_generate_rejects_oversized_unicode_prompt_before_connecting(self):
         with self.assertRaisesRegex(ValueError, "estimated 1988 tokens.*1984 available"):
             self.client.generate("🙂" * 489)

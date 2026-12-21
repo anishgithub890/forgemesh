@@ -135,3 +135,59 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertEqual(stdout.count("Partial text"), 1)
         self.assertEqual(stderr, "Warning: Incomplete generation.\n")
+
+    def test_structured_prints_validated_action(self):
+        actions = (
+            {"type": "finish", "summary": "A short answer"},
+            {"type": "tool_call", "tool": "search_code", "args": {"query": "cache", "limit": 3}},
+        )
+        for action in actions:
+            with self.subTest(action=action["type"]):
+                message = {"action": action}
+                self.client.generate.return_value = Generation(
+                    "qwen3:4b-instruct", json.dumps(message), 7, 4, 0.1, "stop"
+                )
+
+                status, stdout, stderr = self.run_cli("ask", "Hi", "--structured")
+
+                self.assertEqual(status, 0)
+                self.assertEqual(json.loads(stdout), message)
+                self.assertEqual(stderr, "")
+                schema = self.client.generate.call_args.kwargs["schema"]
+                self.assertIn("action", schema["required"])
+
+    def test_structured_rejects_invalid_or_incomplete_model_output(self):
+        finish = {"type": "finish", "summary": "Hi"}
+        args = {"query": "cache", "limit": 3}
+        search = {"type": "tool_call", "tool": "search_code", "args": args}
+        cases = (
+            ('{"action":', "stop"),
+            ({"action": finish}, "length"),
+            ({"action": {"type": "unknown"}}, "stop"),
+            ({"action": finish, "extra": True}, "stop"),
+            ({"action": {**finish, "summary": " "}}, "stop"),
+            ({"action": {**search, "tool": "unknown"}}, "stop"),
+            ({"action": {**search, "args": {**args, "limit": "3"}}}, "stop"),
+            ({"action": {**search, "args": {**args, "limit": 11}}}, "stop"),
+            ({"action": {**search, "args": {**args, "extra": True}}}, "stop"),
+        )
+        for payload, reason in cases:
+            with self.subTest(payload=payload, reason=reason):
+                content = payload if isinstance(payload, str) else json.dumps(payload)
+                self.client.generate.return_value = Generation(
+                    "qwen3:4b-instruct", content, 7, 4, 0.1, reason
+                )
+
+                status, stdout, stderr = self.run_cli("ask", "Hi", "--structured")
+
+                self.assertEqual(status, 1)
+                self.assertEqual(stdout, "")
+                self.assertIn("ForgeMesh inference failed: Structured", stderr)
+
+    def test_structured_rejects_blank_prompt_before_generating(self):
+        status, stdout, stderr = self.run_cli("ask", " ", "--structured")
+
+        self.assertEqual(status, 2)
+        self.assertEqual(stdout, "")
+        self.assertIn("Prompt cannot be empty", stderr)
+        self.client.generate.assert_not_called()

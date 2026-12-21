@@ -7,7 +7,9 @@ authors = [
     { name = "anishcasabot", email = "anima@casabot.com" }
 ]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pydantic>=2,<3",
+]
 
 [project.scripts]
 forgemesh = "forgemesh.cli:main"

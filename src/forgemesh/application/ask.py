@@ -1,10 +1,15 @@
 from collections.abc import Generator
 
+from pydantic import ValidationError
+
 from forgemesh.inference.contracts import (
     Generation,
     ModelClient,
     StreamingModelClient,
+    StructuredMessage,
+    StructuredModelClient,
 )
+from forgemesh.inference.errors import InvalidInferenceResponseError
 
 
 class AskService:
@@ -22,6 +27,26 @@ def stream_ask(
 ) -> Generator[str | Generation, None, None]:
     _validate_prompt(prompt)
     return client.stream(prompt)
+
+
+def ask_structured(client: StructuredModelClient, prompt: str) -> StructuredMessage:
+    _validate_prompt(prompt)
+    instruction = (
+        "Return a JSON object with an action. Use a finish action with a short "
+        "summary for direct answers. Use a tool_call for search_code only when "
+        "the request explicitly asks to search a codebase.\n\n"
+        f"User request:\n{prompt}"
+    )
+    result = client.generate(instruction, schema=StructuredMessage.model_json_schema())
+    if not result.complete:
+        raise InvalidInferenceResponseError("Structured generation did not finish.")
+
+    try:
+        return StructuredMessage.model_validate_json(result.content)
+    except ValidationError as error:
+        raise InvalidInferenceResponseError(
+            "Structured response did not match the action schema."
+        ) from error
 
 
 def _validate_prompt(prompt: str) -> None:

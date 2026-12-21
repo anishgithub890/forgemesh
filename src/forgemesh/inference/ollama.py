@@ -51,8 +51,11 @@ class OllamaClient:
         if self.settings.model not in names:
             raise self._model_unavailable()
 
-    def generate(self, prompt: str) -> Generation:
+    def generate(self, prompt: str, *, schema: dict | None = None) -> Generation:
         payload = self._chat_payload(prompt, stream=False)
+        if schema is not None:
+            payload["format"] = schema
+            payload["options"]["temperature"] = 0
         start = time.perf_counter()
         data = self._request_json("POST", "/api/chat", payload)
         elapsed = time.perf_counter() - start

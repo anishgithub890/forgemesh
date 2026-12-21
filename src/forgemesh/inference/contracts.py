@@ -1,6 +1,8 @@
 from collections.abc import Generator
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Annotated, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 @dataclass(frozen=True)
@@ -28,3 +30,33 @@ class StreamingModelClient(Protocol):
     def stream(self, prompt: str) -> Generator[str | Generation, None, None]:
         """Yield text fragments followed by one final generation result."""
         ...
+
+
+class StructuredModelClient(Protocol):
+
+    def generate(self, prompt: str, *, schema: dict) -> Generation:
+        ...
+
+
+class _StructuredModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class FinishAction(_StructuredModel):
+    type: Literal["finish"]
+    summary: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+class SearchCodeArgs(_StructuredModel):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
+    limit: Annotated[int, Field(ge=1, le=10)]
+
+
+class SearchCodeAction(_StructuredModel):
+    type: Literal["tool_call"]
+    tool: Literal["search_code"]
+    args: SearchCodeArgs
+
+
+class StructuredMessage(_StructuredModel):
+    action: Annotated[FinishAction | SearchCodeAction, Field(discriminator="type")]

@@ -7,7 +7,7 @@ from collections.abc import Generator
 from contextlib import closing
 from dataclasses import asdict
 
-from forgemesh.application.ask import AskService, stream_ask
+from forgemesh.application.ask import AskService, ask_structured, stream_ask
 from forgemesh.config import APPROVED_MODELS, Settings
 from forgemesh.inference.contracts import Generation
 from forgemesh.inference.errors import InferenceError, InvalidInferenceResponseError
@@ -49,6 +49,7 @@ def main() -> int:
     output_formats = ask_parser.add_mutually_exclusive_group()
     output_formats.add_argument("--json", action="store_true")
     output_formats.add_argument("--stream", action="store_true", help="Display text as it arrives")
+    output_formats.add_argument("--structured", action="store_true", help="Return a validated action")
 
     doctor_parser = subparsers.add_parser(
         "doctor", help="Check local Ollama and model availability"
@@ -75,6 +76,10 @@ def main() -> int:
             print("Ollama is reachable and the configured model is listed.")
             return 0
 
+        if args.structured:
+            message = ask_structured(client, args.prompt)
+            print(message.model_dump_json(indent=2))
+            return 0
         if args.stream:
             result, first_text_seconds = _print_stream(stream_ask(client, args.prompt))
         else:

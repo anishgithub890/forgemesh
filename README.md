@@ -94,3 +94,20 @@ before comparing timings. `length` means the request reached the output limit.
 `accelerator_bytes` is the accelerator portion of Ollama's reported `model_bytes`.
 These are point-in-time allocations. Peak system RAM requires a separate
 measurement. [Ollama running models API](https://docs.ollama.com/api/ps)
+
+## Day 006 structured output
+
+```sh
+uv run --locked forgemesh ask "Explain what a cache hit means in one sentence." --structured
+uv run --locked forgemesh ask "Search the codebase for normalize_email and return at most 3 matches." --structured
+```
+
+ForgeMesh sends a JSON schema to Ollama and validates the response with Pydantic
+before printing a single JSON object. The object contains either a `finish`
+action with a summary or a `tool_call` proposal for `search_code` with a query
+and a limit from 1 to 10. The proposal is printed for inspection. Invalid or
+incomplete responses exit with status `1` and leave stdout empty.
+
+Use `--structured`, `--json`, or `--stream` separately. `--json` wraps regular
+generated text with inference metrics. `--structured` returns the validated
+action itself. [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
