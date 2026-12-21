@@ -304,3 +304,15 @@ report pins the base commit, diff digest, grader revision, failure IDs, and
 captured output digests. `--delete-test` rejects a proposed test removal before
 execution. `--candidate-timeout` reports incomplete evidence as `inconclusive`.
 [pytest JUnit reports](https://docs.pytest.org/en/stable/how-to/output.html#creating-junitxml-format-files)
+
+## Day 020 single-agent repair
+
+```sh
+uv run --locked python -m examples.day020_single_agent_repair
+uv run --locked python -m unittest discover -s tests -p test_repair.py -v
+```
+
+The macOS demo lets a scripted model search the pinned statistics fixture and
+propose a diff. The report includes the cited source, exact diff, independent
+baseline and candidate results, and a source checkout integrity check.
+`--finish-early` exercises an unresolved run with no patch or test evidence.
