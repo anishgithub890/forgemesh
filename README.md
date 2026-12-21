@@ -111,3 +111,16 @@ incomplete responses exit with status `1` and leave stdout empty.
 Use `--structured`, `--json`, or `--stream` separately. `--json` wraps regular
 generated text with inference metrics. `--structured` returns the validated
 action itself. [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
+
+## Day 007 tool calling lab
+
+```sh
+uv run --locked python examples/day007_tool_calling.py
+uv run --locked python -m unittest discover -s tests -p test_tools.py -v
+```
+
+The offline lab uses a scripted model to propose calls for an integer multiplier
+and a glossary lookup backed by an in-memory fixture. The registry checks the
+tool name, call ID, and arguments before invoking the registered handler. The
+observation returns the original call ID so the model can associate it with the
+proposal. Each round prints the proposal, observation, and scripted reply.

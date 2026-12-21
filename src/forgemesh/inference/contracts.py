@@ -60,3 +60,19 @@ class SearchCodeAction(_StructuredModel):
 
 class StructuredMessage(_StructuredModel):
     action: Annotated[FinishAction | SearchCodeAction, Field(discriminator="type")]
+
+
+CallId = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
+
+
+class ToolCall(_StructuredModel):
+    type: Literal["tool_call"]
+    call_id: CallId
+    tool: str
+    args: dict[str, object]
+
+
+class ToolObservation(_StructuredModel):
+    call_id: CallId
+    tool: str
+    result: int | str
