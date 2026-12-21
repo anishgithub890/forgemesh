@@ -346,3 +346,19 @@ with one-based lines and zero-based UTF-8 byte columns. Malformed Python yields
 a diagnostic and approximate windows of up to 20 lines. The fixture also
 includes TypeScript to exercise the Python-only filter.
 [Python AST documentation](https://docs.python.org/3.12/library/ast.html)
+
+## Day 023 Tree-sitter
+
+```sh
+uv sync --locked
+uv run --locked python -m examples.day023_tree_sitter
+uv run --locked python -m unittest discover -s tests -p test_python_tree_sitter.py -v
+```
+
+The offline comparison runs the built-in AST and Tree-sitter's Python grammar
+over the same pinned files. Compare the four qualified names and source spans
+in each report. Tree-sitter preserves the declaration header's original
+formatting, including quotes. Malformed Python and an incompatible grammar
+produce diagnostics with approximate line windows. The adapter parses each
+file from scratch. [Python bindings](https://github.com/tree-sitter/py-tree-sitter)
+[Python grammar](https://github.com/tree-sitter/tree-sitter-python)

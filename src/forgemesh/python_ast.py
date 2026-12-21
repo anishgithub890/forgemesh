@@ -1,6 +1,7 @@
 """Extract Python declarations from verified, pinned source files."""
 
 import ast
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -123,6 +124,10 @@ def _index_file(path: str, sha256: str, source: str) -> IndexedPythonFile:
     else:
         return IndexedPythonFile(path, sha256, tuple(visitor.symbols))
 
+    return _failed_file(path, sha256, source, diagnostic)
+
+
+def _failed_file(path: str, sha256: str, source: str, diagnostic: ParseDiagnostic) -> IndexedPythonFile:
     source = source.replace("\r\n", "\n").replace("\r", "\n")
     line_count = source.count("\n") + bool(source and not source.endswith("\n"))
     ranges = tuple(
@@ -134,6 +139,14 @@ def _index_file(path: str, sha256: str, source: str) -> IndexedPythonFile:
 
 def index_python_snapshot(snapshot: Snapshot, inventory: RepositoryInventory) -> PythonIndex:
     """Index only the inventoried Python paths in the matching snapshot."""
+    return _index_snapshot(snapshot, inventory, _index_file)
+
+
+def _index_snapshot(
+    snapshot: Snapshot,
+    inventory: RepositoryInventory,
+    parse_file: Callable[[str, str, str], IndexedPythonFile],
+) -> PythonIndex:
     if snapshot.commit != inventory.commit:
         raise SnapshotError("Python inventory and snapshot must pin the same commit.")
 
@@ -145,5 +158,5 @@ def index_python_snapshot(snapshot: Snapshot, inventory: RepositoryInventory) ->
         reference = manifest.get(file.path)
         if reference is None or (file.size_bytes, file.sha256) != (reference.size_bytes, reference.sha256):
             raise SnapshotError(f"Inventory entry {file.path!r} does not match the snapshot manifest.")
-        indexed_files.append(_index_file(file.path, file.sha256, snapshot.read_text(file.path)))
+        indexed_files.append(parse_file(file.path, file.sha256, snapshot.read_text(file.path)))
     return PythonIndex(snapshot.commit, tuple(indexed_files))
