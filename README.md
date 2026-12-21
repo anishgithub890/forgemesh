@@ -488,3 +488,47 @@ pinned chunks. The dense channel uses deterministic vectors by default, and
 `1 / (60 + rank)` for each channel that found the chunk. Duplicate appearances
 in a channel contribute only at their first position, and tied scores sort
 by chunk ID. The report shows the contributing ranks and source ranges.
+
+## Day 031 reranking
+
+```sh
+uv run --locked python -m examples.day031_reranking
+uv run --locked python -m examples.day031_reranking --simulate-timeout
+uv run --locked python -m unittest discover -s tests -p test_reranking.py -v
+```
+
+The benchmark sends up to 20 fused candidates to a cross-encoder and returns
+five with their original ranks and exact source provenance. When the scoring
+deadline expires, it returns the original fused top five with
+`fallback_reason: "timeout"`. The offline check uses scripted scores.
+
+For the live check on macOS, install llama.cpp and prepare the pinned Qwen3
+GGUF in the cache if needed.
+
+```sh
+brew install llama.cpp
+rerank_dir="$HOME/Library/Caches/forgemesh/models"
+mkdir -p "$rerank_dir"
+rerank_model="$rerank_dir/qwen3-reranker-0.6b-q8_0.gguf"
+curl --fail --location 'https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/resolve/a02f48bb4f057028298c21fa033da2b30d7742d5/qwen3-reranker-0.6b-q8_0.gguf' --output "$rerank_model.part" &&
+  printf '%s  %s\n' '22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48' "$rerank_model.part" | shasum -a 256 -c - &&
+  mv "$rerank_model.part" "$rerank_model"
+```
+
+Start the loopback server in one terminal.
+
+```sh
+llama-server --model "$HOME/Library/Caches/forgemesh/models/qwen3-reranker-0.6b-q8_0.gguf" \
+  --alias forgemesh-qwen3-reranker-0.6b --host 127.0.0.1 --port 9931 --rerank --pooling rank --ctx-size 2048
+```
+
+Run the benchmark from the repository in another terminal.
+
+```sh
+uv run --locked python -m examples.day031_reranking --live
+```
+
+The report separates the original target rank from its reranked position and
+records elapsed scoring time. The fixture keeps the fused inputs fixed across
+the scripted and live runs. [llama.cpp server](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)
+[Qwen3 reranker GGUF](https://huggingface.co/ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF)
