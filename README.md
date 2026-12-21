@@ -378,3 +378,21 @@ path, and source span. The default query returns both declarations named
 `outer`. Add an exact repository-relative path to narrow the matches.
 `Counter.read` shows how to look up a method by its lexical name. The table
 returns every match when a name is repeated.
+
+## Day 025 dependency graph
+
+```sh
+uv sync --locked
+uv run --locked python -m examples.day025_dependency_graph --depth 1
+uv run --locked python -m examples.day025_dependency_graph --depth 2
+uv run --locked python -m unittest discover -s tests -p test_dependency_graph.py -v
+```
+
+The offline demo builds a directed NetworkX graph among approved Python
+modules in one pinned snapshot. Edges capture top-level static imports and
+syntactic references to uniquely named declarations through imported aliases.
+Call edges are heuristic and link to the declaration's symbol key. Traversal
+includes the entry module at depth zero, the worker at depth one, and its
+utility at depth two. The entry and worker form a cycle. Computed imports
+and runtime name binding are outside the static analysis.
+[NetworkX directed multigraphs](https://networkx.org/documentation/stable/reference/classes/multidigraph.html)
