@@ -56,3 +56,13 @@ successful response is the count reported by Ollama.
 
 The CLI exits with `0` on success, `1` on an inference failure, an unavailable
 model, or incomplete generation, and `2` on invalid input or configuration.
+
+## Day 003 attention lab
+
+Run the NumPy example to see how one causal attention head mixes earlier value
+vectors. The script runs in its own `uv` environment and needs no Ollama server.
+
+```sh
+uv run examples/day003_attention.py
+uv run examples/day003_attention.py --check
+```
