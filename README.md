@@ -412,3 +412,28 @@ text, and a statement that exceeds the line budget splits on physical lines.
 Malformed Python uses marked fallback windows. Every chunk has a stable ID,
 a text digest, and a start-inclusive, end-exclusive byte range into the pinned
 file. The fixture uses UTF-8 and CRLF to exercise exact byte provenance.
+
+## Day 027 embeddings
+
+```sh
+uv run --locked python -m examples.day027_embeddings --math-only
+uv run --locked python -m unittest discover -s tests -p test_embeddings.py -v
+```
+
+The offline check returns cosine similarity `0.6` for two known vectors.
+For the live comparison, start the local Ollama server and install the
+embedding model.
+
+```sh
+ollama pull qwen3-embedding:0.6b
+uv run --locked python -m examples.day027_embeddings
+```
+
+The live demo embeds a query and five chunks from the synthetic repository.
+It reports the model tag, installed revision digest, vector dimensions, and
+ranked source ranges with chunk IDs and text digests. The adapter sends inputs
+to the loopback Ollama endpoint with truncation disabled and checks the model
+revision before and after the batch. Cosine comparison rejects incompatible
+model revisions, dimensions, and zero vectors.
+[Ollama embedding API](https://docs.ollama.com/api/embed)
+[Qwen3-Embedding-0.6B model card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)

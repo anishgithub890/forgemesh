@@ -1,7 +1,8 @@
 import asyncio
 import json
+import re
 import time
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
 from http.client import HTTPConnection, HTTPException, HTTPResponse, RemoteDisconnected
 
@@ -9,6 +10,7 @@ import httpx
 
 from forgemesh.config import Settings
 from forgemesh.inference.contracts import Generation
+from forgemesh.inference.embeddings import Embedding
 from forgemesh.inference.errors import (
     InferenceConnectionError,
     InferenceServerError,
@@ -21,6 +23,7 @@ from forgemesh.inference.errors import (
 OLLAMA_HOST = "127.0.0.1"
 OLLAMA_PORT = 11434
 CHAT_TEMPLATE_TOKEN_ALLOWANCE = 32
+EMBEDDING_MODEL = "qwen3-embedding:0.6b"
 
 
 def _estimate_prompt_tokens(prompt: str) -> int:
@@ -119,10 +122,47 @@ def _model_unavailable(model: str) -> ModelUnavailableError:
 
 
 def _check_status(status: int, path: str, model: str) -> None:
-    if path == "/api/chat" and status == 404:
+    if status == 404 and path == "/api/chat":
         raise _model_unavailable(model)
+    if status == 404 and path == "/api/embed":
+        raise ModelUnavailableError(f"Run `ollama pull {model}` to install the local embedding model.")
     if status != 200:
         raise InferenceServerError(f"Ollama returned HTTP {status}.")
+
+
+@contextmanager
+def _open_response(
+    method: str, path: str, payload: dict | None, *, timeout: int, model: str,
+) -> Iterator[HTTPResponse]:
+    connection = HTTPConnection(OLLAMA_HOST, OLLAMA_PORT, timeout=timeout)
+    body = None if payload is None else json.dumps(payload)
+    headers = {} if payload is None else {"Content-Type": "application/json"}
+    try:
+        connection.request(method, path, body=body, headers=headers)
+        with connection.getresponse() as response:
+            _check_status(response.status, path, model)
+            yield response
+    except TimeoutError as error:
+        raise InferenceTimeoutError(
+            f"Ollama timed out (socket timeout {timeout}s). "
+            "Check server load or adjust FORGEMESH_TIMEOUT."
+        ) from error
+    except (RemoteDisconnected, OSError) as error:
+        raise InferenceConnectionError(
+            f"Could not communicate with Ollama at {OLLAMA_HOST}:{OLLAMA_PORT}. "
+            "Check that the local server is running."
+        ) from error
+    except (HTTPException, ValueError, RecursionError) as error:
+        raise InvalidInferenceResponseError("Ollama returned an invalid HTTP or JSON response.") from error
+    finally:
+        connection.close()
+
+
+def _request_json(
+    method: str, path: str, payload: dict | None = None, *, timeout: int, model: str,
+) -> dict:
+    with _open_response(method, path, payload, timeout=timeout, model=model) as response:
+        return _decode_response(response.read())
 
 
 class OllamaClient:
@@ -135,7 +175,7 @@ class OllamaClient:
         )
 
     def check_model(self) -> None:
-        data = self._request_json("GET", "/api/tags")
+        data = _request_json("GET", "/api/tags", timeout=self.settings.timeout, model=self.settings.model)
         models = data.get("models")
         if not isinstance(models, list):
             raise InvalidInferenceResponseError("Ollama returned an invalid model list.")
@@ -153,7 +193,7 @@ class OllamaClient:
     def generate(self, prompt: str, *, schema: dict | None = None) -> Generation:
         payload = _chat_payload(self.settings, prompt, stream=False, schema=schema)
         start = time.perf_counter()
-        data = self._request_json("POST", "/api/chat", payload)
+        data = _request_json("POST", "/api/chat", payload, timeout=self.settings.timeout, model=self.settings.model)
         elapsed = time.perf_counter() - start
         return _generation_result(data, _message_content(data), elapsed)
 
@@ -162,7 +202,9 @@ class OllamaClient:
         fragments: list[str] = []
         start = time.perf_counter()
 
-        with self._open_response("POST", "/api/chat", payload) as response:
+        with _open_response(
+            "POST", "/api/chat", payload, timeout=self.settings.timeout, model=self.settings.model,
+        ) as response:
             for line in response:
                 data = json.loads(line)
                 if not isinstance(data, dict):
@@ -185,42 +227,59 @@ class OllamaClient:
 
         yield result
 
-    def _request_json(
-        self, method: str, path: str, payload: dict | None = None
-    ) -> dict:
-        with self._open_response(method, path, payload) as response:
-            return _decode_response(response.read())
+class OllamaEmbeddingClient:
+    """Embed a batch on the local Ollama server with the approved embedding tag."""
 
-    @contextmanager
-    def _open_response(
-        self, method: str, path: str, payload: dict | None
-    ) -> Iterator[HTTPResponse]:
-        connection = HTTPConnection(
-            OLLAMA_HOST, OLLAMA_PORT, timeout=self.settings.timeout
+    def __init__(self, *, timeout: int = 120) -> None:
+        if type(timeout) is not int or not 1 <= timeout <= 300:
+            raise ValueError("Invalid timeout")
+        self.timeout = timeout
+
+    def embed(self, texts: Sequence[str]) -> tuple[Embedding, ...]:
+        if isinstance(texts, str):
+            raise ValueError("Embedding input must be a sequence of nonempty texts.")
+        inputs = list(texts)
+        if not inputs or any(not isinstance(text, str) or not text.strip() for text in inputs):
+            raise ValueError("Embedding input must be a sequence of nonempty texts.")
+
+        revision = self._model_revision()
+        data = _request_json(
+            "POST", "/api/embed", {"model": EMBEDDING_MODEL, "input": inputs, "truncate": False},
+            timeout=self.timeout, model=EMBEDDING_MODEL,
         )
-        body = None if payload is None else json.dumps(payload)
-        headers = {} if payload is None else {"Content-Type": "application/json"}
+        vectors = data.get("embeddings")
+        if (
+            data.get("model") != EMBEDDING_MODEL
+            or not isinstance(vectors, list)
+            or len(vectors) != len(inputs)
+            or any(not isinstance(vector, list) for vector in vectors)
+        ):
+            raise InvalidInferenceResponseError("Ollama returned an invalid embedding batch.")
         try:
-            connection.request(method, path, body=body, headers=headers)
-            with connection.getresponse() as response:
-                _check_status(response.status, path, self.settings.model)
-                yield response
-        except TimeoutError as error:
-            raise InferenceTimeoutError(
-                f"Ollama timed out (socket timeout {self.settings.timeout}s). "
-                "Check server load or adjust FORGEMESH_TIMEOUT."
-            ) from error
-        except (RemoteDisconnected, OSError) as error:
-            raise InferenceConnectionError(
-                f"Could not communicate with Ollama at {OLLAMA_HOST}:{OLLAMA_PORT}. "
-                "Check that the local server is running."
-            ) from error
-        except (HTTPException, ValueError, RecursionError) as error:
-            raise InvalidInferenceResponseError(
-                "Ollama returned an invalid HTTP or JSON response."
-            ) from error
-        finally:
-            connection.close()
+            embeddings = tuple(Embedding(EMBEDDING_MODEL, revision, tuple(vector)) for vector in vectors)
+        except ValueError as error:
+            raise InvalidInferenceResponseError("Ollama returned an invalid embedding vector.") from error
+        if len({embedding.dimensions for embedding in embeddings}) != 1:
+            raise InvalidInferenceResponseError("Ollama returned inconsistent embedding dimensions.")
+        if self._model_revision() != revision:
+            raise InvalidInferenceResponseError("The Ollama embedding model revision changed during the batch.")
+        return embeddings
+
+    def _model_revision(self) -> str:
+        data = _request_json("GET", "/api/tags", timeout=self.timeout, model=EMBEDDING_MODEL)
+        models = data.get("models")
+        if not isinstance(models, list):
+            raise InvalidInferenceResponseError("Ollama returned an invalid model list.")
+        matches = [
+            entry for entry in models
+            if isinstance(entry, dict) and entry.get("name", entry.get("model")) == EMBEDDING_MODEL
+        ]
+        if not matches:
+            raise ModelUnavailableError(f"Run `ollama pull {EMBEDDING_MODEL}` to install the local embedding model.")
+        digest = matches[0].get("digest")
+        if len(matches) != 1 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise InvalidInferenceResponseError("Ollama returned an invalid embedding model digest.")
+        return digest
 
 
 class AsyncOllamaClient:
