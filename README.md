@@ -138,3 +138,19 @@ Async transport, HTTP, and response errors use the same CLI error reporting.
 A timeout exits with status `1`. Pressing **Ctrl-C** while waiting closes the
 local request, prints `ForgeMesh interrupted.`, and exits with status `130`.
 Both paths leave stdout empty. The adapter makes a single request per invocation.
+
+## Day 009 model benchmark
+
+```sh
+report=$(mktemp /tmp/forgemesh-day009.XXXXXX)
+uv run --locked python -m examples.day009_model_benchmark --quick > "$report"
+tail -n 1 "$report"
+```
+
+The full run, without `--quick`, records three cold measurements, ten warm
+measurements, and 20 separate quality prompts. Cold measurements unload the
+selected local model first, so run this on an idle Ollama server. Warm measurements
+repeat the same prompt with the model resident. The report includes the model
+digest, runtime, hardware, prompt suite digest, and task and schema results.
+Token statistics remain `null` when Ollama omits them. Peak host RAM requires
+separate instrumentation. [Ollama usage metrics](https://docs.ollama.com/api/usage)

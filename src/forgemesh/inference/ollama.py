@@ -3,7 +3,6 @@ import json
 import time
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
-from dataclasses import asdict
 from http.client import HTTPConnection, HTTPException, HTTPResponse, RemoteDisconnected
 
 import httpx
@@ -29,7 +28,9 @@ def _estimate_prompt_tokens(prompt: str) -> int:
     return len(prompt.encode("utf-8")) + CHAT_TEMPLATE_TOKEN_ALLOWANCE
 
 
-def _chat_payload(settings: Settings, prompt: str, *, stream: bool) -> dict:
+def _chat_payload(
+    settings: Settings, prompt: str, *, stream: bool, schema: dict | None = None
+) -> dict:
     input_budget = settings.context_size - settings.max_output_tokens
     estimated_tokens = _estimate_prompt_tokens(prompt)
     if estimated_tokens > input_budget:
@@ -40,7 +41,7 @@ def _chat_payload(settings: Settings, prompt: str, *, stream: bool) -> dict:
             "or reduce FORGEMESH_MAX_OUTPUT_TOKENS."
         )
 
-    return {
+    payload = {
         "model": settings.model,
         "messages": [
             {
@@ -55,6 +56,10 @@ def _chat_payload(settings: Settings, prompt: str, *, stream: bool) -> dict:
             "num_predict": settings.max_output_tokens,
         },
     }
+    if schema is not None:
+        payload["format"] = schema
+        payload["options"]["temperature"] = 0
+    return payload
 
 
 def _message_content(data: dict) -> str:
@@ -70,6 +75,7 @@ def _generation_result(data: dict, content: str, elapsed: float) -> Generation:
     finish_reason = data.get("done_reason")
     input_tokens = data.get("prompt_eval_count")
     output_tokens = data.get("eval_count")
+    decode_duration = data.get("eval_duration")
 
     if (
         not isinstance(model, str)
@@ -91,6 +97,7 @@ def _generation_result(data: dict, content: str, elapsed: float) -> Generation:
         output_tokens=output_tokens,
         duration_seconds=round(elapsed, 3),
         finish_reason=finish_reason,
+        decode_duration_ns=decode_duration if type(decode_duration) is int and decode_duration > 0 else None,
     )
 
 
@@ -144,17 +151,14 @@ class OllamaClient:
             raise _model_unavailable(self.settings.model)
 
     def generate(self, prompt: str, *, schema: dict | None = None) -> Generation:
-        payload = _chat_payload(self.settings, prompt, stream=False)
-        if schema is not None:
-            payload["format"] = schema
-            payload["options"]["temperature"] = 0
+        payload = _chat_payload(self.settings, prompt, stream=False, schema=schema)
         start = time.perf_counter()
         data = self._request_json("POST", "/api/chat", payload)
         elapsed = time.perf_counter() - start
         return _generation_result(data, _message_content(data), elapsed)
 
-    def stream(self, prompt: str) -> Generator[str | Generation, None, None]:
-        payload = _chat_payload(self.settings, prompt, stream=True)
+    def stream(self, prompt: str, *, schema: dict | None = None) -> Generator[str | Generation, None, None]:
+        payload = _chat_payload(self.settings, prompt, stream=True, schema=schema)
         fragments: list[str] = []
         start = time.perf_counter()
 
@@ -268,14 +272,9 @@ if __name__ == "__main__":
         "in exactly two sentences. No code examples."
     )
 
-    output = {
-        **asdict(result),
-        "complete": result.complete,
-    }
-
     print(
         json.dumps(
-            output,
+            result.json_payload(),
             indent=2,
             ensure_ascii=False,
         )

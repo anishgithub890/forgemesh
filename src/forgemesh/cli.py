@@ -6,7 +6,6 @@ import sys
 import time
 from collections.abc import Generator
 from contextlib import closing
-from dataclasses import asdict
 
 from forgemesh.application.ask import AskService, ask_async, ask_structured, stream_ask
 from forgemesh.config import APPROVED_MODELS, Settings
@@ -111,10 +110,7 @@ def main() -> int:
 
     if args.json:
         print(json.dumps(
-            {
-                **asdict(result),
-                "complete": result.complete,
-            },
+            result.json_payload(),
             indent=2,
             ensure_ascii=False,
         ))

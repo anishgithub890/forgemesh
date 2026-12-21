@@ -36,14 +36,23 @@ def stream_ask(
 
 
 def ask_structured(client: StructuredModelClient, prompt: str) -> StructuredMessage:
+    result = client.generate(
+        structured_prompt(prompt), schema=StructuredMessage.model_json_schema()
+    )
+    return parse_structured_generation(result)
+
+
+def structured_prompt(prompt: str) -> str:
     _validate_prompt(prompt)
-    instruction = (
+    return (
         "Return a JSON object with an action. Use a finish action with a short "
         "summary for direct answers. Use a tool_call for search_code only when "
         "the request explicitly asks to search a codebase.\n\n"
         f"User request:\n{prompt}"
     )
-    result = client.generate(instruction, schema=StructuredMessage.model_json_schema())
+
+
+def parse_structured_generation(result: Generation) -> StructuredMessage:
     if not result.complete:
         raise InvalidInferenceResponseError("Structured generation did not finish.")
 

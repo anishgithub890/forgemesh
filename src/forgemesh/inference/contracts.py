@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -13,10 +13,17 @@ class Generation:
     output_tokens: int | None
     duration_seconds: float
     finish_reason: str | None
+    decode_duration_ns: int | None = None
 
     @property
     def complete(self) -> bool:
         return self.finish_reason == "stop"
+
+    def json_payload(self) -> dict:
+        payload = asdict(self)
+        del payload["decode_duration_ns"]
+        payload["complete"] = self.complete
+        return payload
 
 
 class ModelClient(Protocol):
