@@ -77,3 +77,20 @@ vectors. The script runs in its own `uv` environment and needs no Ollama server.
 uv run examples/day003_attention.py
 uv run examples/day003_attention.py --check
 ```
+
+## Day 005 quantization lab
+
+```sh
+uv run --locked python examples/day005_quantization.py --check
+uv run --locked python examples/day005_quantization.py
+```
+
+The lab uses the selected local Qwen model and runs the same short prompt at
+2,048 and 4,096 context tokens. It prints the model digest, quantization, ideal
+four-bit weight size, installed size, and first and warm run snapshots. A `null`
+`before` snapshot means the selected model was unloaded. Compare the reported
+runner context before interpreting any allocation difference, and check `finish_reason`
+before comparing timings. `length` means the request reached the output limit.
+`accelerator_bytes` is the accelerator portion of Ollama's reported `model_bytes`.
+These are point-in-time allocations. Peak system RAM requires a separate
+measurement. [Ollama running models API](https://docs.ollama.com/api/ps)
