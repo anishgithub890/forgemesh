@@ -214,3 +214,18 @@ tools: description, schema, and byte limit. Both tools work on a supplied text
 fixture. Authorization and argument validation run before dispatch. Results
 over the byte limit are rejected before they become observations. Pass
 `--deny-read` to verify that a valid read proposal can be denied by the allowlist.
+
+## Day 014 repository snapshot
+
+```sh
+uv run --locked python examples/day014_repository_snapshot.py
+uv run --locked python -m unittest discover -s tests -p test_repository.py -v
+```
+
+The offline demo creates a synthetic Git repository and exports only `src/stats.py`
+from its full commit ID. The manifest records the path, size, and SHA-256 of the
+exported bytes. The temporary snapshot is removed when the context closes.
+Selected paths must be regular tracked UTF-8 files up to 256 KiB. The exporter
+rejects dirty worktrees, selected symlinks and submodules, blocked paths, and
+repositories with configured external Git clean filters. Pass `--dirty` to see
+the synthetic worktree rejection and exit status `1`. [Git tree listing](https://git-scm.com/docs/git-ls-tree) · [Git object reads](https://git-scm.com/docs/git-cat-file)
