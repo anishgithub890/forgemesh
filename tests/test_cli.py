@@ -93,3 +93,45 @@ class TestCLI(unittest.TestCase):
                 self.assertEqual(status, expected_status)
                 self.assertEqual(json.loads(stdout)["complete"], reason == "stop")
                 self.assertEqual("Incomplete generation" in stderr, reason == "length")
+
+    def test_stream_prints_text_once_and_reports_first_text_latency(self):
+        def events():
+            yield "Hello"
+            self.assertEqual(sys.stdout.getvalue(), "Hello")
+            yield " world"
+            yield Generation("qwen3:4b-instruct", "Hello world", 3, 2, 0.25, "stop")
+
+        self.client.stream.return_value = events()
+        with patch("forgemesh.cli.time.perf_counter", side_effect=[4, 4.125]):
+            status, stdout, stderr = self.run_cli("ask", "Hi", "--stream")
+
+        self.assertEqual(status, 0)
+        self.assertEqual(stdout.count("Hello world"), 1)
+        self.assertIn("Time to first text: 0.125s", stdout)
+        self.assertIn("Output tokens: 2", stdout)
+        self.assertEqual(stderr, "")
+        self.client.generate.assert_not_called()
+
+    def test_stream_interrupt_keeps_partial_text_and_omits_final_metrics(self):
+        def events():
+            yield "Partial text"
+            raise KeyboardInterrupt
+
+        self.client.stream.return_value = events()
+        status, stdout, stderr = self.run_cli("ask", "Hi", "--stream")
+
+        self.assertEqual(status, 130)
+        self.assertEqual(stdout, "Partial text\n")
+        self.assertEqual(stderr, "ForgeMesh interrupted.\n")
+
+    def test_stream_ending_at_output_limit_returns_failure(self):
+        def events():
+            yield "Partial text"
+            yield Generation("qwen3:4b-instruct", "Partial text", 3, 2, 0.25, "length")
+
+        self.client.stream.return_value = events()
+        status, stdout, stderr = self.run_cli("ask", "Hi", "--stream")
+
+        self.assertEqual(status, 1)
+        self.assertEqual(stdout.count("Partial text"), 1)
+        self.assertEqual(stderr, "Warning: Incomplete generation.\n")

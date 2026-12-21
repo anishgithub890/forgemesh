@@ -1,0 +1,5 @@
+cd ~/engineering/forgemesh
+uv sync --locked
+uv run examples/day003_attention.py --check
+uv run --locked python -m unittest discover -s tests -v
+uv run --locked forgemesh ask "Explain how a cache works in three sentences." --stream

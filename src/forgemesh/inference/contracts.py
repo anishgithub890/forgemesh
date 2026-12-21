@@ -1,3 +1,4 @@
+from collections.abc import Generator
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -19,4 +20,11 @@ class Generation:
 class ModelClient(Protocol):
 
     def generate(self, prompt: str) -> Generation:
+        ...
+
+
+class StreamingModelClient(Protocol):
+
+    def stream(self, prompt: str) -> Generator[str | Generation, None, None]:
+        """Yield text fragments followed by one final generation result."""
         ...

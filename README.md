@@ -57,6 +57,17 @@ successful response is the count reported by Ollama.
 The CLI exits with `0` on success, `1` on an inference failure, an unavailable
 model, or incomplete generation, and `2` on invalid input or configuration.
 
+## Streaming output
+
+```sh
+uv run --locked forgemesh ask "Explain how a cache works in three sentences." --stream
+```
+
+`--stream` prints each text fragment as Ollama sends it and reports time to first
+text with the final usage metrics. Use `--json` on its own for a single JSON
+result. Press **Ctrl-C** during generation to close the stream and exit with
+status `130`. Text printed before cancellation stays in the terminal.
+
 ## Day 003 attention lab
 
 Run the NumPy example to see how one causal attention head mixes earlier value

@@ -1,7 +1,9 @@
 import json
 import time
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict
-from http.client import HTTPConnection, HTTPException, RemoteDisconnected
+from http.client import HTTPConnection, HTTPException, HTTPResponse, RemoteDisconnected
 
 from forgemesh.config import Settings
 from forgemesh.inference.contracts import Generation
@@ -50,6 +52,41 @@ class OllamaClient:
             raise self._model_unavailable()
 
     def generate(self, prompt: str) -> Generation:
+        payload = self._chat_payload(prompt, stream=False)
+        start = time.perf_counter()
+        data = self._request_json("POST", "/api/chat", payload)
+        elapsed = time.perf_counter() - start
+        return self._generation_result(data, self._message_content(data), elapsed)
+
+    def stream(self, prompt: str) -> Generator[str | Generation, None, None]:
+        payload = self._chat_payload(prompt, stream=True)
+        fragments: list[str] = []
+        start = time.perf_counter()
+
+        with self._open_response("POST", "/api/chat", payload) as response:
+            for line in response:
+                data = json.loads(line)
+                if not isinstance(data, dict):
+                    raise InvalidInferenceResponseError("Ollama returned an invalid stream event.")
+                if "error" in data:
+                    raise InferenceServerError("Ollama reported an error during streaming.")
+                if type(data.get("done")) is not bool:
+                    raise InvalidInferenceResponseError("Ollama returned an invalid stream event.")
+
+                text = self._message_content(data)
+                if text:
+                    fragments.append(text)
+                    yield text
+                if data["done"]:
+                    elapsed = time.perf_counter() - start
+                    result = self._generation_result(data, "".join(fragments), elapsed)
+                    break
+            else:
+                raise InvalidInferenceResponseError("Ollama stream ended before its final event.")
+
+        yield result
+
+    def _chat_payload(self, prompt: str, *, stream: bool) -> dict:
         input_budget = self.settings.context_size - self.settings.max_output_tokens
         estimated_tokens = _estimate_prompt_tokens(prompt)
         if estimated_tokens > input_budget:
@@ -60,7 +97,7 @@ class OllamaClient:
                 "or reduce FORGEMESH_MAX_OUTPUT_TOKENS."
             )
 
-        payload = {
+        return {
             "model": self.settings.model,
             "messages": [
                 {
@@ -68,7 +105,7 @@ class OllamaClient:
                     "content": prompt,
                 }
             ],
-            "stream": False,
+            "stream": stream,
             "think": False,
             "options": {
                 "num_ctx": self.settings.context_size,
@@ -76,13 +113,17 @@ class OllamaClient:
             },
         }
 
-        start = time.perf_counter()
-        data = self._request_json("POST", "/api/chat", payload)
-        elapsed = time.perf_counter() - start
-
-        model = data.get("model")
+    @staticmethod
+    def _message_content(data: dict) -> str:
         message = data.get("message")
         content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, str):
+            raise InvalidInferenceResponseError("Ollama returned an invalid chat response.")
+        return content
+
+    @staticmethod
+    def _generation_result(data: dict, content: str, elapsed: float) -> Generation:
+        model = data.get("model")
         finish_reason = data.get("done_reason")
         input_tokens = data.get("prompt_eval_count")
         output_tokens = data.get("eval_count")
@@ -90,7 +131,6 @@ class OllamaClient:
         if (
             not isinstance(model, str)
             or not model.strip()
-            or not isinstance(content, str)
             or data.get("done", True) is not True
             or (finish_reason is not None and not isinstance(finish_reason, str))
             or (finish_reason == "stop" and not content.strip())
@@ -113,6 +153,16 @@ class OllamaClient:
     def _request_json(
         self, method: str, path: str, payload: dict | None = None
     ) -> dict:
+        with self._open_response(method, path, payload) as response:
+            data = json.loads(response.read())
+        if not isinstance(data, dict) or "error" in data:
+            raise InvalidInferenceResponseError("Ollama returned an invalid response object.")
+        return data
+
+    @contextmanager
+    def _open_response(
+        self, method: str, path: str, payload: dict | None
+    ) -> Iterator[HTTPResponse]:
         connection = HTTPConnection(
             OLLAMA_HOST, OLLAMA_PORT, timeout=self.settings.timeout
         )
@@ -125,7 +175,7 @@ class OllamaClient:
                     raise self._model_unavailable()
                 if response.status != 200:
                     raise InferenceServerError(f"Ollama returned HTTP {response.status}.")
-                data = json.loads(response.read())
+                yield response
         except TimeoutError as error:
             raise InferenceTimeoutError(
                 f"Ollama timed out (socket timeout {self.settings.timeout}s). "
@@ -142,10 +192,6 @@ class OllamaClient:
             ) from error
         finally:
             connection.close()
-
-        if not isinstance(data, dict) or "error" in data:
-            raise InvalidInferenceResponseError("Ollama returned an invalid response object.")
-        return data
 
     def _model_unavailable(self) -> ModelUnavailableError:
         return ModelUnavailableError(

@@ -2,12 +2,35 @@ import argparse
 import json
 import platform
 import sys
+import time
+from collections.abc import Generator
+from contextlib import closing
 from dataclasses import asdict
 
-from forgemesh.application.ask import AskService
+from forgemesh.application.ask import AskService, stream_ask
 from forgemesh.config import APPROVED_MODELS, Settings
-from forgemesh.inference.errors import InferenceError
+from forgemesh.inference.contracts import Generation
+from forgemesh.inference.errors import InferenceError, InvalidInferenceResponseError
 from forgemesh.inference.ollama import OllamaClient
+
+
+def _print_stream(
+    events: Generator[str | Generation, None, None],
+) -> tuple[Generation, float | None]:
+    start = time.perf_counter()
+    first_text_seconds = None
+    try:
+        with closing(events):
+            for event in events:
+                if isinstance(event, Generation):
+                    return event, first_text_seconds
+                if first_text_seconds is None:
+                    first_text_seconds = time.perf_counter() - start
+                print(event, end="", flush=True)
+    finally:
+        if first_text_seconds is not None:
+            print(flush=True)
+    raise InvalidInferenceResponseError("Stream ended without a final generation result.")
 
 
 def main() -> int:
@@ -23,7 +46,9 @@ def main() -> int:
 
     ask_parser = subparsers.add_parser("ask", help="Ask the local Qwen model")
     ask_parser.add_argument("prompt")
-    ask_parser.add_argument("--json", action="store_true")
+    output_formats = ask_parser.add_mutually_exclusive_group()
+    output_formats.add_argument("--json", action="store_true")
+    output_formats.add_argument("--stream", action="store_true", help="Display text as it arrives")
 
     doctor_parser = subparsers.add_parser(
         "doctor", help="Check local Ollama and model availability"
@@ -32,6 +57,7 @@ def main() -> int:
         command_parser.add_argument("--model", choices=sorted(APPROVED_MODELS))
 
     args = parser.parse_args()
+    first_text_seconds = None
 
     try:
         settings = Settings.from_env(
@@ -49,7 +75,10 @@ def main() -> int:
             print("Ollama is reachable and the configured model is listed.")
             return 0
 
-        result = AskService(client).ask(args.prompt)
+        if args.stream:
+            result, first_text_seconds = _print_stream(stream_ask(client, args.prompt))
+        else:
+            result = AskService(client).ask(args.prompt)
 
     except ValueError as error:
         print(
@@ -62,6 +91,10 @@ def main() -> int:
         print(f"ForgeMesh inference failed: {error}", file=sys.stderr)
         return 1
 
+    except KeyboardInterrupt:
+        print("ForgeMesh interrupted.", file=sys.stderr)
+        return 130
+
     if args.json:
         print(json.dumps(
             {
@@ -72,12 +105,15 @@ def main() -> int:
             ensure_ascii=False,
         ))
     else:
-        print(result.content)
+        if not args.stream:
+            print(result.content)
         print("\n--- Inference metrics ---")
         print(f"Model: {result.model}")
         print(f"Input tokens: {result.input_tokens}")
         print(f"Output tokens: {result.output_tokens}")
         print(f"Latency: {result.duration_seconds}s")
+        if first_text_seconds is not None:
+            print(f"Time to first text: {first_text_seconds:.3f}s")
 
     if not result.complete:
         print("Warning: Incomplete generation.", file=sys.stderr)

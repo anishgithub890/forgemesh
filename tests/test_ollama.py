@@ -86,6 +86,53 @@ class TestOllamaClient(unittest.TestCase):
 
         self.connect.assert_not_called()
 
+    def test_stream_yields_fragments_then_final_metrics(self):
+        events = [
+            {"message": {"content": ""}, "done": False},
+            {"message": {"content": "Hello"}, "done": False},
+            {"message": {"content": " 👋"}, "done": True, "done_reason": "stop",
+             "model": self.settings.model, "prompt_eval_count": 7, "eval_count": 3},
+        ]
+        self.response.__iter__.return_value = [json.dumps(event).encode() for event in events]
+        with patch("forgemesh.inference.ollama.time.perf_counter", side_effect=[1, 1.125]):
+            first, second, result = list(self.client.stream("Hi"))
+
+        self.assertEqual((first, second, result.content), ("Hello", " 👋", "Hello 👋"))
+        self.assertTrue(result.complete)
+        self.assertEqual((result.input_tokens, result.output_tokens, result.duration_seconds), (7, 3, 0.125))
+        request = json.loads(self.connection.request.call_args.kwargs["body"])
+        self.assertIs(request["stream"], True)
+        self.assertEqual(request["options"], {"num_ctx": 2048, "num_predict": 64})
+        self.response.read.assert_not_called()
+        self.connection.close.assert_called_once_with()
+
+    def test_stream_reports_error_or_premature_end_after_text(self):
+        for remaining, error_type in (
+            ([], InvalidInferenceResponseError),
+            ([b"{"], InvalidInferenceResponseError),
+            ([b'{"error":"server stopped"}'], InferenceServerError),
+        ):
+            with self.subTest(remaining=remaining):
+                self.connection.close.reset_mock()
+                self.response.__iter__.return_value = [
+                    b'{"message":{"content":"Partial"},"done":false}', *remaining
+                ]
+                stream = self.client.stream("Hi")
+                self.assertEqual(next(stream), "Partial")
+                with self.assertRaises(error_type):
+                    next(stream)
+                self.connection.close.assert_called_once_with()
+
+    def test_closing_stream_releases_the_connection_without_waiting_for_final_event(self):
+        self.response.__iter__.return_value = [b'{"message":{"content":"Partial"},"done":false}']
+        stream = self.client.stream("Hi")
+        self.assertEqual(next(stream), "Partial")
+        self.connection.close.assert_not_called()
+
+        stream.close()
+
+        self.connection.close.assert_called_once_with()
+
     def test_connect_failure_and_disconnect(self):
         for cause in (ConnectionRefusedError(), RemoteDisconnected()):
             with self.subTest(cause=type(cause)):
