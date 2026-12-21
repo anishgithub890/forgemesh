@@ -25,5 +25,6 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "bm25s>=0.2.14,<0.3",
     "pytest>=8,<10",
 ]

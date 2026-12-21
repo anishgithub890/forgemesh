@@ -453,3 +453,22 @@ and active generation. A new generation replaces the previous one only
 after all entries pass validation. Search rejects stale generations and
 incompatible embeddings, and breaks score ties by chunk ID. Results carry
 chunk IDs, source ranges, and text digests.
+
+## Day 029 BM25
+
+```sh
+uv sync --locked
+uv run --locked python -m examples.day029_bm25
+uv run --locked python -m examples.day029_bm25 --query retry_request
+uv run --locked python -m examples.day029_bm25 --query ""
+uv run --locked python -m unittest discover -s tests -p test_bm25.py -v
+```
+
+The offline demo searches pinned code chunks using Lucene-style BM25. The
+tokenizer case-folds complete identifiers and keeps their snake_case and
+camelCase parts. Matches retain source ranges and text digests. The default
+query ranks `readHTTPResponse` above `read_http_response`, repeated occurrences
+contribute to term frequency, and an empty query returns no matches. The demo
+compares scores and rankings with BM25S using the same tokens and parameters.
+[Lucene BM25](https://lucene.apache.org/core/9_12_3/core/org/apache/lucene/search/similarities/BM25Similarity.html)
+[BM25S variants](https://github.com/xhluca/bm25s#variants)
