@@ -437,3 +437,19 @@ revision before and after the batch. Cosine comparison rejects incompatible
 model revisions, dimensions, and zero vectors.
 [Ollama embedding API](https://docs.ollama.com/api/embed)
 [Qwen3-Embedding-0.6B model card](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)
+
+## Day 028 vector index
+
+```sh
+uv run --locked python -m examples.day028_vector_index
+uv run --locked python -m unittest discover -s tests -p test_vector_index.py -v
+uv run --locked python -m examples.day028_vector_index --live
+```
+
+The default demo uses deterministic vectors for five pinned code chunks.
+`--live` uses the local Day 027 Ollama embedding model. The in-memory
+index performs exact cosine search within the requested repository, commit,
+and active generation. A new generation replaces the previous one only
+after all entries pass validation. Search rejects stale generations and
+incompatible embeddings, and breaks score ties by chunk ID. Results carry
+chunk IDs, source ranges, and text digests.
