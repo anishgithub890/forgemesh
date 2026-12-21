@@ -15,6 +15,7 @@ from forgemesh.inference.errors import (
     InvalidInferenceResponseError,
     ModelUnavailableError,
 )
+from forgemesh.inference.ollama import OllamaClient
 
 
 class TestCLI(unittest.TestCase):
@@ -62,6 +63,37 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(stdout, "")
         self.assertIn("Unapproved model", stderr)
         self.make_client.assert_not_called()
+
+    def test_help_lists_the_installed_commands_without_inference(self):
+        status, stdout, stderr = self.run_cli("--help")
+
+        self.assertEqual(status, 0)
+        self.assertIn("ask", stdout)
+        self.assertIn("doctor", stdout)
+        self.assertEqual(stderr, "")
+        self.make_client.assert_not_called()
+
+    def test_ask_rejects_incompatible_options_before_inference(self):
+        for invalid_options in (("--json", "--stream"), ("--async", "--structured")):
+            with self.subTest(options=invalid_options):
+                status, stdout, stderr = self.run_cli("ask", "Hi", *invalid_options)
+                self.assertEqual(status, 2)
+                self.assertEqual(stdout, "")
+                self.assertIn("Invalid input or configuration", stderr)
+        self.make_client.assert_not_called()
+
+    def test_missing_model_reports_the_recovery_command_offline(self):
+        self.make_client.side_effect = OllamaClient
+        with patch("forgemesh.inference.ollama.HTTPConnection") as connect:
+            response = connect.return_value.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.read.return_value = b'{"models":[{"name":"qwen3:4b-instruct"}]}'
+            status, stdout, stderr = self.run_cli("doctor", "--model", "qwen3:4b-thinking")
+
+        self.assertEqual(status, 1)
+        self.assertNotIn("configured model is listed", stdout)
+        self.assertIn("ollama pull qwen3:4b-thinking", stderr)
+        connect.return_value.close.assert_called_once_with()
 
     def test_commands_report_typed_errors_on_stderr(self):
         for error_type in (

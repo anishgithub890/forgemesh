@@ -1,7 +1,7 @@
 [project]
 name = "forgemesh"
 version = "0.1.0"
-description = "Add your description here"
+description = "A CLI for local Qwen inference through Ollama"
 readme = "README.md"
 authors = [
     { name = "anishcasabot", email = "anima@casabot.com" }
@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.28,<1",
     "pydantic>=2,<3",
+    "typer>=0.16,<1",
 ]
 
 [project.scripts]

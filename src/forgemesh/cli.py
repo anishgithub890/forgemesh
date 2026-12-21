@@ -1,17 +1,30 @@
-import argparse
 import asyncio
 import json
 import platform
 import sys
 import time
-from collections.abc import Generator
-from contextlib import closing
+from collections.abc import Generator, Iterator
+from contextlib import closing, contextmanager
+from typing import Annotated
+
+import typer
 
 from forgemesh.application.ask import AskService, ask_async, ask_structured, stream_ask
 from forgemesh.config import APPROVED_MODELS, Settings
 from forgemesh.inference.contracts import Generation
 from forgemesh.inference.errors import InferenceError, InvalidInferenceResponseError
 from forgemesh.inference.ollama import AsyncOllamaClient, OllamaClient
+
+
+app = typer.Typer(
+    help="ForgeMesh Local AI Engineering Agent",
+    add_completion=False,
+    no_args_is_help=True,
+)
+ModelOption = Annotated[
+    str | None,
+    typer.Option("--model", help=f"Override the local model ({', '.join(sorted(APPROVED_MODELS))})"),
+]
 
 
 def _print_stream(
@@ -33,89 +46,74 @@ def _print_stream(
     raise InvalidInferenceResponseError("Stream ended without a final generation result.")
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(
-        prog="forgemesh",
-        description="ForgeMesh Local AI Engineering Agent",
-    )
-
-    subparsers = parser.add_subparsers(
-        dest="command",
-        required=True,
-    )
-
-    ask_parser = subparsers.add_parser("ask", help="Ask the local Qwen model")
-    ask_parser.add_argument("prompt")
-    ask_parser.add_argument(
-        "--async", dest="async_mode", action="store_true", help="Use async HTTP for buffered answers"
-    )
-    output_formats = ask_parser.add_mutually_exclusive_group()
-    output_formats.add_argument("--json", action="store_true")
-    output_formats.add_argument("--stream", action="store_true", help="Display text as it arrives")
-    output_formats.add_argument("--structured", action="store_true", help="Return a validated action")
-
-    doctor_parser = subparsers.add_parser(
-        "doctor", help="Check local Ollama and model availability"
-    )
-    for command_parser in (ask_parser, doctor_parser):
-        command_parser.add_argument("--model", choices=sorted(APPROVED_MODELS))
-
-    args = parser.parse_args()
-    if args.command == "ask" and args.async_mode and (args.stream or args.structured):
-        ask_parser.error("--async supports text and --json output only")
-    first_text_seconds = None
-
+@contextmanager
+def _command_errors() -> Iterator[None]:
     try:
-        settings = Settings.from_env(
-            model_override=args.model,
-        )
-
-        if args.command == "doctor":
-            print(f"Platform: {platform.system()} {platform.machine()}")
-            print(f"Model: {settings.model}")
-            print(f"Socket timeout: {settings.timeout}s")
-            print(f"Context size: {settings.context_size} tokens")
-            print(f"Output limit: {settings.max_output_tokens} tokens")
-            OllamaClient(settings=settings).check_model()
-            print("Ollama is reachable and the configured model is listed.")
-            return 0
-
-        if args.async_mode:
-            result = asyncio.run(ask_async(AsyncOllamaClient(settings), args.prompt))
-        else:
-            client = OllamaClient(settings=settings)
-            if args.structured:
-                message = ask_structured(client, args.prompt)
-                print(message.model_dump_json(indent=2))
-                return 0
-            if args.stream:
-                result, first_text_seconds = _print_stream(stream_ask(client, args.prompt))
-            else:
-                result = AskService(client).ask(args.prompt)
-
+        yield
     except ValueError as error:
-        print(
-            f"Invalid input or configuration: {error}",
-            file=sys.stderr,
-        )
-        return 2
-
+        print(f"Invalid input or configuration: {error}", file=sys.stderr)
+        raise typer.Exit(code=2) from None
     except InferenceError as error:
         print(f"ForgeMesh inference failed: {error}", file=sys.stderr)
-        return 1
-
+        raise typer.Exit(code=1) from None
     except KeyboardInterrupt:
         print("ForgeMesh interrupted.", file=sys.stderr)
-        return 130
+        raise typer.Exit(code=130) from None
 
-    if args.json:
+
+@app.command()
+def doctor(model: ModelOption = None) -> None:
+    """Check local Ollama and model availability."""
+    with _command_errors():
+        settings = Settings.from_env(model_override=model)
+        print(f"Platform: {platform.system()} {platform.machine()}")
+        print(f"Model: {settings.model}")
+        print(f"Socket timeout: {settings.timeout}s")
+        print(f"Context size: {settings.context_size} tokens")
+        print(f"Output limit: {settings.max_output_tokens} tokens")
+        OllamaClient(settings=settings).check_model()
+        print("Ollama is reachable and the configured model is listed.")
+
+
+@app.command()
+def ask(
+    prompt: str,
+    model: ModelOption = None,
+    json_output: Annotated[bool, typer.Option("--json", help="Return a JSON result")] = False,
+    stream: Annotated[bool, typer.Option("--stream", help="Display text as it arrives")] = False,
+    structured: Annotated[bool, typer.Option("--structured", help="Return a validated action")] = False,
+    async_mode: Annotated[bool, typer.Option("--async", help="Use async HTTP for buffered answers")] = False,
+) -> None:
+    """Ask the local Qwen model."""
+    first_text_seconds = None
+    with _command_errors():
+        if sum((json_output, stream, structured)) > 1:
+            raise ValueError("Choose one of --json, --stream, or --structured.")
+        if async_mode and (stream or structured):
+            raise ValueError("--async supports text and --json output only.")
+
+        settings = Settings.from_env(model_override=model)
+        if async_mode:
+            result = asyncio.run(ask_async(AsyncOllamaClient(settings), prompt))
+        else:
+            client = OllamaClient(settings=settings)
+            if structured:
+                message = ask_structured(client, prompt)
+                print(message.model_dump_json(indent=2))
+                return
+            if stream:
+                result, first_text_seconds = _print_stream(stream_ask(client, prompt))
+            else:
+                result = AskService(client).ask(prompt)
+
+    if json_output:
         print(json.dumps(
             result.json_payload(),
             indent=2,
             ensure_ascii=False,
         ))
     else:
-        if not args.stream:
+        if not stream:
             print(result.content)
         print("\n--- Inference metrics ---")
         print(f"Model: {result.model}")
@@ -127,8 +125,14 @@ def main() -> int:
 
     if not result.complete:
         print("Warning: Incomplete generation.", file=sys.stderr)
-        return 1
+        raise typer.Exit(code=1)
 
+
+def main() -> int:
+    try:
+        app(prog_name="forgemesh")
+    except SystemExit as error:
+        return int(error.code or 0)
     return 0
 
 

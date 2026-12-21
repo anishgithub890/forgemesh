@@ -154,3 +154,22 @@ repeat the same prompt with the model resident. The report includes the model
 digest, runtime, hardware, prompt suite digest, and task and schema results.
 Token statistics remain `null` when Ollama omits them. Peak host RAM requires
 separate instrumentation. [Ollama usage metrics](https://docs.ollama.com/api/usage)
+
+## Day 010 CLI milestone
+
+```sh
+uv sync --locked
+uv run --locked forgemesh --help
+uv run --locked python -m unittest discover -s tests -v
+uv build --wheel --no-sources
+uv run --locked forgemesh doctor --model qwen3:4b-instruct
+uv run --locked forgemesh ask "Reply with the single word READY." --model qwen3:4b-instruct --json
+```
+
+The Typer entry point handles flags and output, while the application service
+receives a model adapter through the `ModelClient` protocol. The GitHub Actions
+CLI job runs the unit suite, help check, and wheel build with offline fixtures.
+The final two commands check the running local Ollama server and live inference.
+If a selected model is missing, `doctor` exits with status `1` and prints the
+exact `ollama pull` command for that tag. Use the Day 009 report for the model
+digest and runtime manifest. [Typer commands](https://typer.tiangolo.com/tutorial/commands/)
