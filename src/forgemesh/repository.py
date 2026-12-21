@@ -79,13 +79,16 @@ def _git_environment() -> dict[str, str]:
     return env
 
 
-def _git(root: Path, *args: str) -> bytes:
+def _git(root: Path, *args: str, input_data: bytes | None = None, isolated: bool = False) -> bytes:
+    env = _git_environment()
+    if isolated:
+        env["GIT_CEILING_DIRECTORIES"] = str(root.resolve().parent)
     try:
         return subprocess.run(
             ["git", "--no-optional-locks", "--no-replace-objects", "--no-lazy-fetch",
              "-c", "core.fsmonitor=false", "-c", f"core.hooksPath={os.devnull}",
              "-C", str(root), *args],
-            check=True, capture_output=True, env=_git_environment(), timeout=15,
+            check=True, capture_output=True, input=input_data, env=env, timeout=15,
         ).stdout
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         raise SnapshotError(f"Git {args[0]} failed for the source repository.") from error

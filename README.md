@@ -244,3 +244,17 @@ boundaries, so a query for `total` skips `subtotal`. The registry caps result
 counts and bytes. On macOS and Linux, the reader opens paths relative to the
 snapshot directory without following symlinks and verifies the file hash before
 returning text. Pass `--traversal` to see the rejection and exit status `1`.
+
+## Day 016 patch proposals
+
+```sh
+uv run --locked python -m examples.day016_patch_proposals
+uv run --locked python -m unittest discover -s tests -p test_patch_proposals.py -v
+```
+
+The offline demo produces a unified diff for one approved, existing text file in
+the synthetic snapshot. A candidate stores the base commit, source hash, diff
+hash, and change counts. ForgeMesh checks the headers and hunk sizes, then runs
+`git apply --check` on a temporary copy. The source and snapshot stay unchanged.
+Pass `--forbidden-path` to verify rejection with exit status `1`.
+[Git patch checks](https://git-scm.com/docs/git-apply#Documentation/git-apply.txt---check)
