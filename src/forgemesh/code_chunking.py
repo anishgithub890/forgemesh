@@ -47,6 +47,11 @@ def source_line_offsets(data: bytes) -> list[int]:
     return starts
 
 
+def chunk_identity(repo_id: str, commit: str, path: str, start: int, end: int, text_sha256: str) -> str:
+    identity = json.dumps([repo_id, commit, path, start, end, text_sha256], separators=(",", ":"))
+    return hashlib.sha256(identity.encode()).hexdigest()
+
+
 def chunk_python_snapshot(
     repo_id: str,
     snapshot: Snapshot,
@@ -128,9 +133,9 @@ class _FileChunker:
     def _chunk(self, start: int, end: int, symbol: PythonSymbol | None = None) -> CodeChunk:
         data = self.data[start:end]
         text_sha = hashlib.sha256(data).hexdigest()
-        identity = json.dumps([self.repo_id, self.commit, self.path, start, end, text_sha], separators=(",", ":"))
         return CodeChunk(
-            hashlib.sha256(identity.encode()).hexdigest(), self.repo_id, self.commit, self.path,
+            chunk_identity(self.repo_id, self.commit, self.path, start, end, text_sha),
+            self.repo_id, self.commit, self.path,
             start, end, self._line(start), self._line(end - 1), text_sha, data.decode("utf-8"),
             "line" if symbol is None else "symbol",
             None if symbol is None else symbol.qualified_name,

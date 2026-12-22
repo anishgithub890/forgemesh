@@ -564,3 +564,19 @@ using the same conservative UTF-8 estimate as the Ollama chat client. It
 checks byte ranges, line numbers, and digests against the pinned snapshot,
 then formats whole non-overlapping chunks as JSON records with citations.
 The tiny and giant cases return `insufficient_context` without a prompt.
+
+## Day 034 incremental index
+
+```sh
+uv run --locked python -m examples.day034_incremental_index
+uv run --locked python -m examples.day034_incremental_index --interrupt
+uv run --locked python -m unittest discover -s tests -p test_incremental_index.py -v
+```
+
+The offline demo updates an in-memory dense index across two Git commits.
+It re-embeds new and changed Python files, reuses embeddings for files with
+matching content hashes and embedding revisions, and drops removed paths.
+Reused chunks receive the new commit and chunk IDs. Publication switches the
+active repository generation only after validation finishes. The interruption
+demo stops after the first embedding batch and keeps the previous generation
+searchable.
