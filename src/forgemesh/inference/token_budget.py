@@ -1,5 +1,7 @@
 """Conservative UTF-8 token estimates for ForgeMesh's chat prompts."""
 
+import json
+
 CHAT_TEMPLATE_TOKEN_ALLOWANCE = 32
 
 
@@ -9,6 +11,10 @@ def estimate_text_tokens(text: str) -> int:
 
 def estimate_prompt_tokens(prompt: str) -> int:
     return estimate_text_tokens(prompt) + CHAT_TEMPLATE_TOKEN_ALLOWANCE
+
+
+def estimate_schema_tokens(schema: dict | None) -> int:
+    return 0 if schema is None else estimate_text_tokens(json.dumps(schema, allow_nan=False))
 
 
 def validate_prompt_budget(prompt: str, *, context_size: int, max_output_tokens: int) -> None:

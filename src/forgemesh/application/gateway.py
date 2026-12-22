@@ -6,8 +6,10 @@ from forgemesh.application.routing import RuleBasedRouter, TaskKind
 from forgemesh.config import OLLAMA_ENDPOINT, Settings
 from forgemesh.inference.contracts import Generation
 from forgemesh.inference.errors import InvalidInferenceResponseError, NoRouteError, UnsupportedRuntimeCapabilityError
-from forgemesh.inference.runtime import BufferedRuntimeAdapter, LocalClientFactory, RuntimeAdapter, RuntimeMetadata
-from forgemesh.inference.token_budget import validate_prompt_budget
+from forgemesh.inference.runtime import (
+    BufferedRuntimeAdapter, LocalClientFactory, RuntimeAdapter, RuntimeCapability, RuntimeMetadata,
+)
+from forgemesh.inference.token_budget import estimate_prompt_tokens, estimate_schema_tokens, validate_prompt_budget
 
 
 @dataclass(frozen=True)
@@ -54,7 +56,7 @@ class Gateway:
         validate_prompt_budget(
             request.prompt, context_size=settings.context_size, max_output_tokens=settings.max_output_tokens,
         )
-        required = {"buffered"}
+        required: set[RuntimeCapability] = {"buffered"}
         if request.response_schema is not None:
             required.add("response_schema")
         missing = required - self.runtime_metadata.capabilities
@@ -65,7 +67,18 @@ class Gateway:
         if request.model_alias is None and request.task_kind is not None:
             if self._router is None:
                 raise NoRouteError("No task router is configured for this gateway.")
-            settings = replace(settings, model=self._router.select(request.task_kind).alias)
+            tokens = (estimate_prompt_tokens(request.prompt) + estimate_schema_tokens(request.response_schema)
+                      + settings.max_output_tokens)
+            if tokens > settings.context_size:
+                raise NoRouteError(
+                    f"Configured context allows {settings.context_size} tokens, but the routed request needs {tokens}."
+                )
+            selected = self._router.select(
+                request.task_kind, required_tokens=tokens, required_capabilities=frozenset(required),
+            )
+            settings = replace(
+                settings, model=selected.alias, context_size=min(settings.context_size, selected.context_limit),
+            )
         result = self._runtime.generate(request.prompt, settings=settings, schema=request.response_schema)
         if result.model != settings.model:
             raise InvalidInferenceResponseError("The local runtime returned a different model than requested.")

@@ -672,3 +672,19 @@ With local Ollama running, use
 `uv run --locked forgemesh ask "Say hello in one short sentence." --task-kind chat --json`.
 An explicit `--model` takes precedence over task routing. Ordinary requests
 keep their configured default.
+
+## Day 040 capability routing
+
+```sh
+uv run --locked python -m examples.day040_capability_routing
+uv run --locked python -m examples.day040_capability_routing --case small-context
+uv run --locked python -m examples.day040_capability_routing --case no-route
+uv run --locked python -m unittest discover -s tests -p test_capability_routing.py -v
+```
+
+Task-based routing checks the required capabilities and estimates context
+usage before dispatch. The estimate includes the prompt, chat framing,
+response schema, and reserved output. Generation uses the smaller of the
+selected model's approved limit and the configured context. The fixture
+exercises a schema-capable fallback, an exact token boundary, and rejection
+when the only ready fallback has insufficient context.
