@@ -580,3 +580,25 @@ Reused chunks receive the new commit and chunk IDs. Publication switches the
 active repository generation only after validation finishes. The interruption
 demo stops after the first embedding batch and keeps the previous generation
 searchable.
+
+## Day 035 retrieval evaluation
+
+```sh
+uv run --locked python -m examples.day035_retrieval_evaluation
+uv run --locked python -m examples.day035_retrieval_evaluation --inject-noise
+uv run --locked python -m unittest discover -s tests -p test_retrieval_evaluation.py -v
+```
+
+EXP-002 runs substring, BM25, dense retrieval, reciprocal rank fusion,
+one-hop graph expansion, and reranking over the same seven held-out queries
+and pinned source chunks. It reports Recall@5, Recall@10, MRR, retrieval P95,
+indexing times, and estimated selected evidence tokens. Reranking reorders
+the model's top five and retains the remaining candidates for Recall@10.
+The offline run uses fixture vectors and a token-overlap reranker. The noise
+run forces one irrelevant chunk to the front of the dense channel.
+
+With local Ollama and the Day 031 llama.cpp server running, use
+`uv run --locked python -m examples.day035_retrieval_evaluation --live` for
+the model-backed comparison. The report defers promotion when hybrid quality
+ties or regresses against the strongest individual baselines, or when the
+latency ceiling is unset. Use `--p95-budget-ms` to supply an agreed ceiling.
