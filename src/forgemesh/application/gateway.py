@@ -1,11 +1,11 @@
 """In-process gateway for buffered generation through the approved local route."""
 
 from dataclasses import dataclass, replace
-from typing import Protocol
 
 from forgemesh.config import OLLAMA_ENDPOINT, Settings
-from forgemesh.inference.contracts import Generation, ModelClient
-from forgemesh.inference.errors import InvalidInferenceResponseError
+from forgemesh.inference.contracts import Generation
+from forgemesh.inference.errors import InvalidInferenceResponseError, UnsupportedRuntimeCapabilityError
+from forgemesh.inference.runtime import BufferedRuntimeAdapter, LocalClientFactory, RuntimeAdapter, RuntimeMetadata
 from forgemesh.inference.token_budget import validate_prompt_budget
 
 
@@ -14,18 +14,29 @@ class GenerationRequest:
     prompt: str
     model_alias: str | None = None
     endpoint: str = OLLAMA_ENDPOINT
-
-
-class LocalClientFactory(Protocol):
-    def __call__(self, *, settings: Settings) -> ModelClient:
-        """Create the trusted local adapter for the selected settings."""
-        ...
+    response_schema: dict | None = None
 
 
 class Gateway:
-    def __init__(self, settings: Settings, client_factory: LocalClientFactory):
+    def __init__(
+        self,
+        settings: Settings,
+        client_factory: LocalClientFactory | None = None,
+        *,
+        runtime: RuntimeAdapter | None = None,
+    ):
+        if runtime is None:
+            if client_factory is None:
+                raise ValueError("Configure a local runtime or buffered client factory.")
+            runtime = BufferedRuntimeAdapter(client_factory)
+        elif client_factory is not None:
+            raise ValueError("Configure exactly one local runtime or buffered client factory.")
         self._settings = settings
-        self._client_factory = client_factory
+        self._runtime = runtime
+
+    @property
+    def runtime_metadata(self) -> RuntimeMetadata:
+        return self._runtime.metadata
 
     def generate(self, request: GenerationRequest) -> Generation:
         if request.endpoint != OLLAMA_ENDPOINT:
@@ -39,7 +50,15 @@ class Gateway:
         validate_prompt_budget(
             request.prompt, context_size=settings.context_size, max_output_tokens=settings.max_output_tokens,
         )
-        result = self._client_factory(settings=settings).generate(request.prompt)
+        required = {"buffered"}
+        if request.response_schema is not None:
+            required.add("response_schema")
+        missing = required - self.runtime_metadata.capabilities
+        if missing:
+            raise UnsupportedRuntimeCapabilityError(
+                f"Runtime {self.runtime_metadata.name} does not support {', '.join(sorted(missing))}."
+            )
+        result = self._runtime.generate(request.prompt, settings=settings, schema=request.response_schema)
         if result.model != settings.model:
             raise InvalidInferenceResponseError("The local runtime returned a different model than requested.")
         return result

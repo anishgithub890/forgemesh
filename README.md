@@ -617,3 +617,22 @@ It validates the exact loopback Ollama endpoint, an approved model tag, and
 the prompt budget before invoking the adapter. The adapter returns the
 existing generation format with usage, timing, and finish status. With the
 local Ollama server running, add `--live` to the demo to use the real adapter.
+
+## Day 037 runtime adapters
+
+```sh
+uv run --locked python -m examples.day037_runtime_adapters
+uv run --locked python -m examples.day037_runtime_adapters --tool-schema
+uv run --locked python -m examples.day037_runtime_adapters --simulate-timeout
+uv run --locked python -m unittest discover -s tests -p test_runtime_adapters.py -v
+```
+
+The gateway reads capability metadata before dispatch. The text-only fixture
+rejects the tool-action response schema with zero dispatches. Ollama supports
+schema-constrained generation and receives the complete JSON schema.
+`forgemesh ask --structured` uses this capability check and validates the
+returned action. The timeout case maps a fixture backend failure into the
+same typed inference error used by Ollama.
+
+With local Ollama running, exercise the schema-capable adapter with
+`uv run --locked python -m examples.day037_runtime_adapters --live --tool-schema`.

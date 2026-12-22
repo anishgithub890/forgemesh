@@ -20,3 +20,7 @@ class InvalidInferenceResponseError(InferenceError):
 
 class InferenceServerError(InferenceError):
     """The backend reported an HTTP error."""
+
+
+class UnsupportedRuntimeCapabilityError(InferenceError):
+    """The active runtime cannot satisfy a requested generation capability."""

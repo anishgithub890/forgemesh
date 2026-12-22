@@ -9,12 +9,12 @@ from typing import Annotated
 
 import typer
 
-from forgemesh.application.ask import ask_async, ask_structured, stream_ask
+from forgemesh.application.ask import ask_async, parse_structured_generation, stream_ask, structured_prompt
 from forgemesh.application.gateway import Gateway, GenerationRequest
 from forgemesh.config import APPROVED_MODELS, Settings
-from forgemesh.inference.contracts import Generation
+from forgemesh.inference.contracts import Generation, StructuredMessage
 from forgemesh.inference.errors import InferenceError, InvalidInferenceResponseError
-from forgemesh.inference.ollama import AsyncOllamaClient, OllamaClient
+from forgemesh.inference.ollama import AsyncOllamaClient, OllamaClient, OllamaRuntimeAdapter
 
 
 app = typer.Typer(
@@ -96,14 +96,18 @@ def ask(
         settings = Settings.from_env(model_override=model)
         if async_mode:
             result = asyncio.run(ask_async(AsyncOllamaClient(settings), prompt))
-        elif structured:
-            message = ask_structured(OllamaClient(settings=settings), prompt)
-            print(message.model_dump_json(indent=2))
-            return
         elif stream:
             result, first_text_seconds = _print_stream(stream_ask(OllamaClient(settings=settings), prompt))
         else:
-            result = Gateway(settings, OllamaClient).generate(GenerationRequest(prompt))
+            gateway = Gateway(settings, runtime=OllamaRuntimeAdapter(OllamaClient))
+            if structured:
+                request = GenerationRequest(
+                    structured_prompt(prompt), response_schema=StructuredMessage.model_json_schema(),
+                )
+                message = parse_structured_generation(gateway.generate(request))
+                print(message.model_dump_json(indent=2))
+                return
+            result = gateway.generate(GenerationRequest(prompt))
 
     if json_output:
         print(json.dumps(

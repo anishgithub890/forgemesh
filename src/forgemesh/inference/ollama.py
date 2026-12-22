@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 import time
-from collections.abc import Generator, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
 from http.client import HTTPConnection, HTTPException, HTTPResponse, RemoteDisconnected
 
@@ -18,6 +18,7 @@ from forgemesh.inference.errors import (
     InvalidInferenceResponseError,
     ModelUnavailableError,
 )
+from forgemesh.inference.runtime import RuntimeMetadata
 from forgemesh.inference.token_budget import validate_prompt_budget
 
 
@@ -211,6 +212,20 @@ class OllamaClient:
                 raise InvalidInferenceResponseError("Ollama stream ended before its final event.")
 
         yield result
+
+
+class OllamaRuntimeAdapter:
+    metadata = RuntimeMetadata("ollama", frozenset({"buffered", "response_schema"}))
+
+    def __init__(self, client_factory: Callable[..., OllamaClient] = OllamaClient):
+        self._client_factory = client_factory
+
+    def generate(self, prompt: str, *, settings: Settings, schema: dict | None = None) -> Generation:
+        client = self._client_factory(settings=settings)
+        if schema is None:
+            return client.generate(prompt)
+        return client.generate(prompt, schema=schema)
+
 
 class OllamaEmbeddingClient:
     """Embed a batch on the local Ollama server with the approved embedding tag."""
