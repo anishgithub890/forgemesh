@@ -653,3 +653,22 @@ and declared capabilities. With local Ollama running, `forgemesh doctor`
 reads the installed inventory and reports readiness and manifest metadata.
 The synchronous gateway checks the same registry before sending prompts.
 [Ollama model inventory API](https://docs.ollama.com/api/tags)
+
+## Day 039 rule-based routing
+
+```sh
+uv run --locked python -m examples.day039_rule_based_routing --task-kind chat
+uv run --locked python -m examples.day039_rule_based_routing --task-kind code
+uv run --locked python -m examples.day039_rule_based_routing --task-kind reasoning --no-route
+uv run --locked python -m unittest discover -s tests -p test_rule_based_routing.py -v
+```
+
+Each explicit task kind has a fixed priority list. The router selects the
+first candidate whose installed digest and quantization match the registry.
+A missing or mismatched candidate is skipped. If the list has no ready
+model, the gateway raises `NoRouteError` before generation.
+
+With local Ollama running, use
+`uv run --locked forgemesh ask "Say hello in one short sentence." --task-kind chat --json`.
+An explicit `--model` takes precedence over task routing. Ordinary requests
+keep their configured default.

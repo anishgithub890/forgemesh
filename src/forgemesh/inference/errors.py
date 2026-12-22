@@ -28,3 +28,7 @@ class InferenceServerError(InferenceError):
 
 class UnsupportedRuntimeCapabilityError(InferenceError):
     """The active runtime cannot satisfy a requested generation capability."""
+
+
+class NoRouteError(InferenceError):
+    """No approved model is ready for the requested task."""

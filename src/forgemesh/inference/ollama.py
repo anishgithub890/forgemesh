@@ -166,9 +166,11 @@ class OllamaClient:
         manifest = load_model_registry().require(self.settings.model)
         if self.settings.context_size > manifest.context_limit:
             raise ValueError("Configured context size exceeds the approved model context limit.")
-        data = _request_json("GET", "/api/tags", timeout=self.settings.timeout, model=self.settings.model)
-        verify_installed_model(manifest, data)
+        verify_installed_model(manifest, self.model_inventory())
         return manifest
+
+    def model_inventory(self) -> dict:
+        return _request_json("GET", "/api/tags", timeout=self.settings.timeout, model=self.settings.model)
 
     def generate(self, prompt: str, *, schema: dict | None = None) -> Generation:
         payload = _chat_payload(self.settings, prompt, stream=False, schema=schema)

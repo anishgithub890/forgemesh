@@ -11,9 +11,11 @@ import typer
 
 from forgemesh.application.ask import ask_async, parse_structured_generation, stream_ask, structured_prompt
 from forgemesh.application.gateway import Gateway, GenerationRequest
+from forgemesh.application.routing import RuleBasedRouter, TaskKind
 from forgemesh.config import APPROVED_MODELS, Settings
 from forgemesh.inference.contracts import Generation, StructuredMessage
 from forgemesh.inference.errors import InferenceError, InvalidInferenceResponseError
+from forgemesh.inference.model_registry import load_model_registry
 from forgemesh.inference.ollama import AsyncOllamaClient, OllamaClient, OllamaRuntimeAdapter
 
 
@@ -89,6 +91,7 @@ def ask(
     stream: Annotated[bool, typer.Option("--stream", help="Display text as it arrives")] = False,
     structured: Annotated[bool, typer.Option("--structured", help="Return a validated action")] = False,
     async_mode: Annotated[bool, typer.Option("--async", help="Use async HTTP for buffered answers")] = False,
+    task_kind: Annotated[TaskKind | None, typer.Option("--task-kind", help="Select a local model by task")] = None,
 ) -> None:
     """Ask the local Qwen model."""
     first_text_seconds = None
@@ -97,6 +100,8 @@ def ask(
             raise ValueError("Choose one of --json, --stream, or --structured.")
         if async_mode and (stream or structured):
             raise ValueError("--async supports text and --json output only.")
+        if task_kind is not None and (async_mode or stream):
+            raise ValueError("--task-kind requires synchronous buffered generation.")
 
         settings = Settings.from_env(model_override=model)
         if async_mode:
@@ -104,15 +109,19 @@ def ask(
         elif stream:
             result, first_text_seconds = _print_stream(stream_ask(OllamaClient(settings=settings), prompt))
         else:
-            gateway = Gateway(settings, runtime=OllamaRuntimeAdapter(OllamaClient))
+            router = None
+            if task_kind is not None and model is None:
+                router = RuleBasedRouter(load_model_registry(), OllamaClient(settings=settings).model_inventory)
+            gateway = Gateway(settings, runtime=OllamaRuntimeAdapter(OllamaClient), router=router)
             if structured:
                 request = GenerationRequest(
-                    structured_prompt(prompt), response_schema=StructuredMessage.model_json_schema(),
+                    structured_prompt(prompt), model_alias=model, response_schema=StructuredMessage.model_json_schema(),
+                    task_kind=task_kind,
                 )
                 message = parse_structured_generation(gateway.generate(request))
                 print(message.model_dump_json(indent=2))
                 return
-            result = gateway.generate(GenerationRequest(prompt))
+            result = gateway.generate(GenerationRequest(prompt, model_alias=model, task_kind=task_kind))
 
     if json_output:
         print(json.dumps(

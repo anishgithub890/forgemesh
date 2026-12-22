@@ -2,9 +2,10 @@
 
 from dataclasses import dataclass, replace
 
+from forgemesh.application.routing import RuleBasedRouter, TaskKind
 from forgemesh.config import OLLAMA_ENDPOINT, Settings
 from forgemesh.inference.contracts import Generation
-from forgemesh.inference.errors import InvalidInferenceResponseError, UnsupportedRuntimeCapabilityError
+from forgemesh.inference.errors import InvalidInferenceResponseError, NoRouteError, UnsupportedRuntimeCapabilityError
 from forgemesh.inference.runtime import BufferedRuntimeAdapter, LocalClientFactory, RuntimeAdapter, RuntimeMetadata
 from forgemesh.inference.token_budget import validate_prompt_budget
 
@@ -15,6 +16,7 @@ class GenerationRequest:
     model_alias: str | None = None
     endpoint: str = OLLAMA_ENDPOINT
     response_schema: dict | None = None
+    task_kind: TaskKind | None = None
 
 
 class Gateway:
@@ -24,6 +26,7 @@ class Gateway:
         client_factory: LocalClientFactory | None = None,
         *,
         runtime: RuntimeAdapter | None = None,
+        router: RuleBasedRouter | None = None,
     ):
         if runtime is None:
             if client_factory is None:
@@ -33,6 +36,7 @@ class Gateway:
             raise ValueError("Configure exactly one local runtime or buffered client factory.")
         self._settings = settings
         self._runtime = runtime
+        self._router = router
 
     @property
     def runtime_metadata(self) -> RuntimeMetadata:
@@ -58,6 +62,10 @@ class Gateway:
             raise UnsupportedRuntimeCapabilityError(
                 f"Runtime {self.runtime_metadata.name} does not support {', '.join(sorted(missing))}."
             )
+        if request.model_alias is None and request.task_kind is not None:
+            if self._router is None:
+                raise NoRouteError("No task router is configured for this gateway.")
+            settings = replace(settings, model=self._router.select(request.task_kind).alias)
         result = self._runtime.generate(request.prompt, settings=settings, schema=request.response_schema)
         if result.model != settings.model:
             raise InvalidInferenceResponseError("The local runtime returned a different model than requested.")
