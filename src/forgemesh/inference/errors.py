@@ -36,3 +36,13 @@ class NoRouteError(InferenceError):
 
 class QueueDeadlineExceeded(InferenceTimeoutError):
     """The request expired before an inference slot became available."""
+
+
+class RateLimitExceeded(InferenceError):
+    """The token bucket cannot reserve the requested tokens."""
+
+    def __init__(self, requested_tokens: int, available_tokens: float, retry_after_seconds: float | None):
+        self.requested_tokens = requested_tokens
+        self.available_tokens = available_tokens
+        self.retry_after_seconds = retry_after_seconds
+        super().__init__(f"Rate limit requires {requested_tokens} tokens with {available_tokens:g} available.")

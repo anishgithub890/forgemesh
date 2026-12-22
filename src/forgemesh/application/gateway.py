@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 
+from forgemesh.application.rate_limit import TokenBucket
 from forgemesh.application.routing import RuleBasedRouter, TaskKind
 from forgemesh.application.scheduler import SingleConcurrencyScheduler
 from forgemesh.config import OLLAMA_ENDPOINT, Settings
@@ -32,6 +33,7 @@ class Gateway:
         runtime: RuntimeAdapter | None = None,
         router: RuleBasedRouter | None = None,
         scheduler: SingleConcurrencyScheduler | None = None,
+        token_bucket: TokenBucket | None = None,
     ):
         if runtime is None:
             if client_factory is None:
@@ -43,6 +45,7 @@ class Gateway:
         self._runtime = runtime
         self._router = router
         self._scheduler = SingleConcurrencyScheduler() if scheduler is None else scheduler
+        self._token_bucket = token_bucket
 
     @property
     def runtime_metadata(self) -> RuntimeMetadata:
@@ -68,11 +71,16 @@ class Gateway:
             raise UnsupportedRuntimeCapabilityError(
                 f"Runtime {self.runtime_metadata.name} does not support {', '.join(sorted(missing))}."
             )
-        if request.model_alias is None and request.task_kind is not None:
+        task_routed = request.model_alias is None and request.task_kind is not None
+        tokens = 0
+        if task_routed or self._token_bucket is not None:
+            tokens = (
+                estimate_prompt_tokens(request.prompt) + estimate_schema_tokens(request.response_schema)
+                + settings.max_output_tokens
+            )
+        if task_routed:
             if self._router is None:
                 raise NoRouteError("No task router is configured for this gateway.")
-            tokens = (estimate_prompt_tokens(request.prompt) + estimate_schema_tokens(request.response_schema)
-                      + settings.max_output_tokens)
             if tokens > settings.context_size:
                 raise NoRouteError(
                     f"Configured context allows {settings.context_size} tokens, but the routed request needs {tokens}."
@@ -83,8 +91,18 @@ class Gateway:
             settings = replace(
                 settings, model=selected.alias, context_size=min(settings.context_size, selected.context_limit),
             )
-        with self._scheduler.slot(timeout_seconds=request.queue_timeout_seconds):
-            result = self._runtime.generate(request.prompt, settings=settings, schema=request.response_schema)
-        if result.model != settings.model:
-            raise InvalidInferenceResponseError("The local runtime returned a different model than requested.")
+        settle = self._token_bucket.reserve(tokens) if self._token_bucket is not None else None
+        dispatched = False
+        try:
+            with self._scheduler.slot(timeout_seconds=request.queue_timeout_seconds):
+                dispatched = True
+                result = self._runtime.generate(request.prompt, settings=settings, schema=request.response_schema)
+                if result.model != settings.model:
+                    raise InvalidInferenceResponseError("The local runtime returned a different model than requested.")
+                if settle is not None and result.input_tokens is not None and result.output_tokens is not None:
+                    settle(result.input_tokens + result.output_tokens)
+        except BaseException:
+            if settle is not None and not dispatched:
+                settle(0)
+            raise
         return result

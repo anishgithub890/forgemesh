@@ -706,3 +706,27 @@ the model was resident before each request and leaves Ollama's residency
 policy in place. Memory comes from Ollama's running-model inventory.
 [Ollama chat timings](https://docs.ollama.com/api/chat)
 [Ollama running models](https://docs.ollama.com/api/ps)
+
+## Day 042 rate limiting
+
+```sh
+uv run --locked python -m examples.day042_rate_limiting
+uv run --locked python -m examples.day042_rate_limiting --case concurrent
+uv run --locked python -m examples.day042_rate_limiting --case rollback
+uv run --locked python -m unittest discover -s tests -p test_rate_limiting.py -v
+```
+
+An in-process gateway can share an injected token bucket for a caller scope.
+It reserves estimated input, schema, and output before queue admission and
+settles against reported usage. Queue expiry refunds the reservation.
+Unavailable usage keeps the estimate charged. Measured overruns reduce future
+availability. The bucket uses a locked monotonic high-water mark for refill.
+The fixture uses local time control and needs no model.
+
+For a distributed Valkey implementation, store each scope's balance and
+refill timestamp with its reservation records. Run refill and reservation
+in one server-side script, and settle each reservation ID once in a second
+atomic operation. Read server time and clamp it against the saved high-water
+mark. Keep related keys in one hash slot for clustered execution, and retain
+pending reservations until they have been settled or reconciled.
+[Valkey EVAL](https://valkey.io/commands/eval/) · [Valkey TIME](https://valkey.io/commands/time/)
