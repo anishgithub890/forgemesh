@@ -548,3 +548,19 @@ returns one source chunk per neighboring declaration, capped at ten. Call
 edges sort before references, with outgoing edges first within each kind.
 Results include the edge direction, confidence, source range, and chunk digest.
 The fixture's module cycle never reaches a second hop.
+
+## Day 033 context packing
+
+```sh
+uv run --locked python -m examples.day033_context_packing
+uv run --locked python -m examples.day033_context_packing --case tiny
+uv run --locked python -m examples.day033_context_packing --case giant
+uv run --locked python -m unittest discover -s tests -p test_context_packing.py -v
+```
+
+The offline demo packs the seed and graph evidence by relevance per estimated
+token. It reserves output, response schema, and margin before adding evidence,
+using the same conservative UTF-8 estimate as the Ollama chat client. It
+checks byte ranges, line numbers, and digests against the pinned snapshot,
+then formats whole non-overlapping chunks as JSON records with citations.
+The tiny and giant cases return `insufficient_context` without a prompt.

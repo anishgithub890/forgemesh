@@ -39,6 +39,14 @@ class ChunkedFile:
     diagnostic: ParseDiagnostic | None
 
 
+def source_line_offsets(data: bytes) -> list[int]:
+    """Return physical line starts and the final byte offset."""
+    starts = [0, *(match.end() for match in re.finditer(rb"\r\n|\r|\n", data))]
+    if starts[-1] != len(data):
+        starts.append(len(data))
+    return starts
+
+
 def chunk_python_snapshot(
     repo_id: str,
     snapshot: Snapshot,
@@ -56,10 +64,7 @@ def chunk_python_snapshot(
     for file in index.files:
         source = snapshot.read_text(file.path)
         data = source.encode("utf-8")
-        starts = [0, *(match.end() for match in re.finditer(rb"\r\n|\r|\n", data))]
-        if starts[-1] != len(data):
-            starts.append(len(data))
-        chunker = _FileChunker(repo_id, snapshot.commit, file.path, data, starts, max_lines)
+        chunker = _FileChunker(repo_id, snapshot.commit, file.path, data, source_line_offsets(data), max_lines)
         line_chunks = tuple(chunker.line_chunks(overlap))
         if file.diagnostic is not None:
             symbol_chunks = tuple(replace(chunk, kind="fallback") for chunk in line_chunks)
