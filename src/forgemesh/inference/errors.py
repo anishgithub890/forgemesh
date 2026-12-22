@@ -32,3 +32,7 @@ class UnsupportedRuntimeCapabilityError(InferenceError):
 
 class NoRouteError(InferenceError):
     """No approved model is ready for the requested task."""
+
+
+class QueueDeadlineExceeded(InferenceTimeoutError):
+    """The request expired before an inference slot became available."""

@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 from forgemesh.application.routing import RuleBasedRouter, TaskKind
+from forgemesh.application.scheduler import SingleConcurrencyScheduler
 from forgemesh.config import OLLAMA_ENDPOINT, Settings
 from forgemesh.inference.contracts import Generation
 from forgemesh.inference.errors import InvalidInferenceResponseError, NoRouteError, UnsupportedRuntimeCapabilityError
@@ -19,6 +20,7 @@ class GenerationRequest:
     endpoint: str = OLLAMA_ENDPOINT
     response_schema: dict | None = None
     task_kind: TaskKind | None = None
+    queue_timeout_seconds: float | None = None
 
 
 class Gateway:
@@ -29,6 +31,7 @@ class Gateway:
         *,
         runtime: RuntimeAdapter | None = None,
         router: RuleBasedRouter | None = None,
+        scheduler: SingleConcurrencyScheduler | None = None,
     ):
         if runtime is None:
             if client_factory is None:
@@ -39,6 +42,7 @@ class Gateway:
         self._settings = settings
         self._runtime = runtime
         self._router = router
+        self._scheduler = SingleConcurrencyScheduler() if scheduler is None else scheduler
 
     @property
     def runtime_metadata(self) -> RuntimeMetadata:
@@ -79,7 +83,8 @@ class Gateway:
             settings = replace(
                 settings, model=selected.alias, context_size=min(settings.context_size, selected.context_limit),
             )
-        result = self._runtime.generate(request.prompt, settings=settings, schema=request.response_schema)
+        with self._scheduler.slot(timeout_seconds=request.queue_timeout_seconds):
+            result = self._runtime.generate(request.prompt, settings=settings, schema=request.response_schema)
         if result.model != settings.model:
             raise InvalidInferenceResponseError("The local runtime returned a different model than requested.")
         return result

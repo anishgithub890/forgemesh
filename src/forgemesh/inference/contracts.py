@@ -14,6 +14,7 @@ class Generation:
     duration_seconds: float
     finish_reason: str | None
     decode_duration_ns: int | None = None
+    load_duration_ns: int | None = None
 
     @property
     def complete(self) -> bool:
@@ -22,6 +23,7 @@ class Generation:
     def json_payload(self) -> dict:
         payload = asdict(self)
         del payload["decode_duration_ns"]
+        del payload["load_duration_ns"]
         payload["complete"] = self.complete
         return payload
 

@@ -688,3 +688,21 @@ response schema, and reserved output. Generation uses the smaller of the
 selected model's approved limit and the configured context. The fixture
 exercises a schema-capable fallback, an exact token boundary, and rejection
 when the only ready fallback has insufficient context.
+
+## Day 041 resource scheduling
+
+```sh
+uv run --locked python -m examples.day041_resource_scheduling
+uv run --locked python -m examples.day041_resource_scheduling --expire
+uv run --locked python -m unittest discover -s tests -p test_resource_scheduling.py -v
+```
+
+Each in-process gateway admits one buffered generation at a time in arrival
+order. A request can expire while waiting for its slot. Gateways in the same
+process can share a scheduler. With local Ollama running, use
+`uv run --locked python -m examples.day041_resource_scheduling --live`
+to sample load time and loaded-model memory twice. The report records whether
+the model was resident before each request and leaves Ollama's residency
+policy in place. Memory comes from Ollama's running-model inventory.
+[Ollama chat timings](https://docs.ollama.com/api/chat)
+[Ollama running models](https://docs.ollama.com/api/ps)

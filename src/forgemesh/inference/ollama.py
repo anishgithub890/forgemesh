@@ -4,6 +4,7 @@ import re
 import time
 from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException, HTTPResponse, RemoteDisconnected
 
 import httpx
@@ -67,6 +68,7 @@ def _generation_result(data: dict, content: str, elapsed: float) -> Generation:
     input_tokens = data.get("prompt_eval_count")
     output_tokens = data.get("eval_count")
     decode_duration = data.get("eval_duration")
+    load_duration = data.get("load_duration")
 
     if (
         not isinstance(model, str)
@@ -89,6 +91,7 @@ def _generation_result(data: dict, content: str, elapsed: float) -> Generation:
         duration_seconds=round(elapsed, 3),
         finish_reason=finish_reason,
         decode_duration_ns=decode_duration if type(decode_duration) is int and decode_duration > 0 else None,
+        load_duration_ns=load_duration if type(load_duration) is int and load_duration >= 0 else None,
     )
 
 
@@ -153,6 +156,12 @@ def _request_json(
         return _decode_response(response.read())
 
 
+@dataclass(frozen=True)
+class LoadedModelMemory:
+    size_bytes: int
+    vram_bytes: int | None
+
+
 class OllamaClient:
 
     def __init__(self, settings: Settings | None = None):
@@ -171,6 +180,19 @@ class OllamaClient:
 
     def model_inventory(self) -> dict:
         return _request_json("GET", "/api/tags", timeout=self.settings.timeout, model=self.settings.model)
+
+    def loaded_model_memory(self) -> LoadedModelMemory | None:
+        data = _request_json("GET", "/api/ps", timeout=self.settings.timeout, model=self.settings.model)
+        models = data.get("models")
+        if not isinstance(models, list) or any(not isinstance(model, dict) for model in models):
+            raise InvalidInferenceResponseError("Ollama returned an invalid running model list.")
+        for model in models:
+            if model.get("name", model.get("model")) == self.settings.model:
+                size, vram = model.get("size"), model.get("size_vram")
+                if type(size) is not int or size < 0 or (vram is not None and (type(vram) is not int or vram < 0)):
+                    raise InvalidInferenceResponseError("Ollama returned invalid loaded model memory.")
+                return LoadedModelMemory(size, vram)
+        return None
 
     def generate(self, prompt: str, *, schema: dict | None = None) -> Generation:
         payload = _chat_payload(self.settings, prompt, stream=False, schema=schema)
