@@ -8,7 +8,7 @@ from http.client import HTTPConnection, HTTPException, HTTPResponse, RemoteDisco
 
 import httpx
 
-from forgemesh.config import Settings
+from forgemesh.config import OLLAMA_ENDPOINT, OLLAMA_HOST, OLLAMA_PORT, Settings
 from forgemesh.inference.contracts import Generation
 from forgemesh.inference.embeddings import Embedding
 from forgemesh.inference.errors import (
@@ -18,26 +18,16 @@ from forgemesh.inference.errors import (
     InvalidInferenceResponseError,
     ModelUnavailableError,
 )
-from forgemesh.inference.token_budget import estimate_prompt_tokens
+from forgemesh.inference.token_budget import validate_prompt_budget
 
 
-OLLAMA_HOST = "127.0.0.1"
-OLLAMA_PORT = 11434
 EMBEDDING_MODEL = "qwen3-embedding:0.6b"
 
 
 def _chat_payload(
     settings: Settings, prompt: str, *, stream: bool, schema: dict | None = None
 ) -> dict:
-    input_budget = settings.context_size - settings.max_output_tokens
-    estimated_tokens = estimate_prompt_tokens(prompt)
-    if estimated_tokens > input_budget:
-        raise ValueError(
-            f"Prompt exceeds the input budget: estimated {estimated_tokens} tokens "
-            f"including chat formatting, with {input_budget} available. "
-            "Shorten the prompt, increase FORGEMESH_CONTEXT_SIZE, "
-            "or reduce FORGEMESH_MAX_OUTPUT_TOKENS."
-        )
+    validate_prompt_budget(prompt, context_size=settings.context_size, max_output_tokens=settings.max_output_tokens)
 
     payload = {
         "model": settings.model,
@@ -291,7 +281,7 @@ class AsyncOllamaClient:
         try:
             async with (
                 httpx.AsyncClient(
-                    base_url=f"http://{OLLAMA_HOST}:{OLLAMA_PORT}",
+                    base_url=OLLAMA_ENDPOINT,
                     timeout=self.settings.timeout,
                     trust_env=False,
                     transport=self.transport,

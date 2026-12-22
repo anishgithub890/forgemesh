@@ -602,3 +602,18 @@ With local Ollama and the Day 031 llama.cpp server running, use
 the model-backed comparison. The report defers promotion when hybrid quality
 ties or regresses against the strongest individual baselines, or when the
 latency ceiling is unset. Use `--p95-budget-ms` to supply an agreed ceiling.
+
+## Day 036 gateway architecture
+
+```sh
+uv run --locked python -m examples.day036_gateway_architecture
+uv run --locked python -m examples.day036_gateway_architecture --deny remote-endpoint
+uv run --locked python -m examples.day036_gateway_architecture --deny remote-model
+uv run --locked python -m unittest discover -s tests -p test_gateway.py -v
+```
+
+Buffered synchronous `forgemesh ask` goes through the in-process gateway.
+It validates the exact loopback Ollama endpoint, an approved model tag, and
+the prompt budget before invoking the adapter. The adapter returns the
+existing generation format with usage, timing, and finish status. With the
+local Ollama server running, add `--live` to the demo to use the real adapter.

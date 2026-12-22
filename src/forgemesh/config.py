@@ -2,6 +2,11 @@ import os
 from dataclasses import dataclass
 
 
+OLLAMA_HOST = "127.0.0.1"
+OLLAMA_PORT = 11434
+OLLAMA_ENDPOINT = f"http://{OLLAMA_HOST}:{OLLAMA_PORT}"
+
+
 APPROVED_MODELS = frozenset({
     "qwen3:4b-instruct",
     "qwen3:4b",

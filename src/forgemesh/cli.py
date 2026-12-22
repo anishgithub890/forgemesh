@@ -9,7 +9,8 @@ from typing import Annotated
 
 import typer
 
-from forgemesh.application.ask import AskService, ask_async, ask_structured, stream_ask
+from forgemesh.application.ask import ask_async, ask_structured, stream_ask
+from forgemesh.application.gateway import Gateway, GenerationRequest
 from forgemesh.config import APPROVED_MODELS, Settings
 from forgemesh.inference.contracts import Generation
 from forgemesh.inference.errors import InferenceError, InvalidInferenceResponseError
@@ -95,16 +96,14 @@ def ask(
         settings = Settings.from_env(model_override=model)
         if async_mode:
             result = asyncio.run(ask_async(AsyncOllamaClient(settings), prompt))
+        elif structured:
+            message = ask_structured(OllamaClient(settings=settings), prompt)
+            print(message.model_dump_json(indent=2))
+            return
+        elif stream:
+            result, first_text_seconds = _print_stream(stream_ask(OllamaClient(settings=settings), prompt))
         else:
-            client = OllamaClient(settings=settings)
-            if structured:
-                message = ask_structured(client, prompt)
-                print(message.model_dump_json(indent=2))
-                return
-            if stream:
-                result, first_text_seconds = _print_stream(stream_ask(client, prompt))
-            else:
-                result = AskService(client).ask(prompt)
+            result = Gateway(settings, OllamaClient).generate(GenerationRequest(prompt))
 
     if json_output:
         print(json.dumps(
