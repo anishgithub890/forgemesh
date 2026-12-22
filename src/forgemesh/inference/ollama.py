@@ -17,7 +17,9 @@ from forgemesh.inference.errors import (
     InferenceTimeoutError,
     InvalidInferenceResponseError,
     ModelUnavailableError,
+    UnsupportedRuntimeCapabilityError,
 )
+from forgemesh.inference.model_registry import ModelManifest, load_model_registry, verify_installed_model
 from forgemesh.inference.runtime import RuntimeMetadata
 from forgemesh.inference.token_budget import validate_prompt_budget
 
@@ -160,21 +162,13 @@ class OllamaClient:
             else Settings.from_env()
         )
 
-    def check_model(self) -> None:
+    def check_model(self) -> ModelManifest:
+        manifest = load_model_registry().require(self.settings.model)
+        if self.settings.context_size > manifest.context_limit:
+            raise ValueError("Configured context size exceeds the approved model context limit.")
         data = _request_json("GET", "/api/tags", timeout=self.settings.timeout, model=self.settings.model)
-        models = data.get("models")
-        if not isinstance(models, list):
-            raise InvalidInferenceResponseError("Ollama returned an invalid model list.")
-
-        names = set()
-        for model in models:
-            name = model.get("name", model.get("model")) if isinstance(model, dict) else None
-            if not isinstance(name, str) or not name.strip():
-                raise InvalidInferenceResponseError("Ollama returned an invalid model entry.")
-            names.add(name)
-
-        if self.settings.model not in names:
-            raise _model_unavailable(self.settings.model)
+        verify_installed_model(manifest, data)
+        return manifest
 
     def generate(self, prompt: str, *, schema: dict | None = None) -> Generation:
         payload = _chat_payload(self.settings, prompt, stream=False, schema=schema)
@@ -222,6 +216,9 @@ class OllamaRuntimeAdapter:
 
     def generate(self, prompt: str, *, settings: Settings, schema: dict | None = None) -> Generation:
         client = self._client_factory(settings=settings)
+        manifest = client.check_model()
+        if schema is not None and "response_schema" not in manifest.capabilities:
+            raise UnsupportedRuntimeCapabilityError(f"Model {manifest.alias} does not support response_schema.")
         if schema is None:
             return client.generate(prompt)
         return client.generate(prompt, schema=schema)

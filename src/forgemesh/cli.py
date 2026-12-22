@@ -72,8 +72,13 @@ def doctor(model: ModelOption = None) -> None:
         print(f"Socket timeout: {settings.timeout}s")
         print(f"Context size: {settings.context_size} tokens")
         print(f"Output limit: {settings.max_output_tokens} tokens")
-        OllamaClient(settings=settings).check_model()
+        manifest = OllamaClient(settings=settings).check_model()
         print("Ollama is reachable and the configured model is listed.")
+        print("Registry status: ready")
+        print(f"Model digest: {manifest.digest}")
+        print(f"Quantization: {manifest.quantization}")
+        print(f"License: {manifest.license}")
+        print(f"Capabilities: {', '.join(sorted(manifest.capabilities))}")
 
 
 @app.command()

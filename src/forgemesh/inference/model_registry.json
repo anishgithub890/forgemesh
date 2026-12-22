@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "models": [
+    {
+      "alias": "qwen3:4b-instruct",
+      "digest": "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0",
+      "runtime": "ollama",
+      "quantization": "Q4_K_M",
+      "context_limit": 8192,
+      "capabilities": ["buffered", "response_schema"],
+      "license": "Apache-2.0",
+      "source_url": "https://ollama.com/library/qwen3:4b-instruct"
+    },
+    {
+      "alias": "qwen3:4b",
+      "digest": "359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7",
+      "runtime": "ollama",
+      "quantization": "Q4_K_M",
+      "context_limit": 8192,
+      "capabilities": ["buffered", "response_schema"],
+      "license": "Apache-2.0",
+      "source_url": "https://ollama.com/library/qwen3:4b"
+    },
+    {
+      "alias": "qwen3:4b-thinking",
+      "digest": "359d7dd4bcdab3d86b87d73ac27966f4dbb9f5efdfcc75d34a8764a09474fae7",
+      "runtime": "ollama",
+      "quantization": "Q4_K_M",
+      "context_limit": 8192,
+      "capabilities": ["buffered", "response_schema"],
+      "license": "Apache-2.0",
+      "source_url": "https://ollama.com/library/qwen3:4b-thinking"
+    }
+  ]
+}

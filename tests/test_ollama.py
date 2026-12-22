@@ -13,6 +13,7 @@ from forgemesh.inference.errors import (
     ModelUnavailableError,
 )
 from forgemesh.inference.ollama import OllamaClient
+from forgemesh.inference.model_registry import load_model_registry
 
 
 class TestOllamaClient(unittest.TestCase):
@@ -225,8 +226,12 @@ class TestOllamaClient(unittest.TestCase):
                     self.client.generate("Hi")
 
     def test_check_model_only_reads_inventory(self):
-        self.respond({"models": [{"name": self.settings.model}]})
-        self.client.check_model()
+        manifest = load_model_registry().require(self.settings.model)
+        self.respond({"models": [{
+            "name": self.settings.model, "digest": manifest.digest,
+            "details": {"quantization_level": manifest.quantization},
+        }]})
+        self.assertEqual(self.client.check_model(), manifest)
 
         self.connection.request.assert_called_once_with(
             "GET", "/api/tags", body=None, headers={}

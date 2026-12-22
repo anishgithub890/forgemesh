@@ -636,3 +636,20 @@ same typed inference error used by Ollama.
 
 With local Ollama running, exercise the schema-capable adapter with
 `uv run --locked python -m examples.day037_runtime_adapters --live --tool-schema`.
+
+## Day 038 model registry
+
+```sh
+uv run --locked python -m examples.day038_model_registry
+uv run --locked python -m examples.day038_model_registry --deny wrong-digest
+uv run --locked python -m examples.day038_model_registry --deny unknown-license
+uv run --locked python -m examples.day038_model_registry --deny unapproved-alias
+uv run --locked python -m unittest discover -s tests -p test_model_registry.py -v
+```
+
+The bundled JSON registry pins each approved generation alias to an Ollama
+manifest digest and quantization. It validates the license, context limit,
+and declared capabilities. With local Ollama running, `forgemesh doctor`
+reads the installed inventory and reports readiness and manifest metadata.
+The synchronous gateway checks the same registry before sending prompts.
+[Ollama model inventory API](https://docs.ollama.com/api/tags)

@@ -14,6 +14,10 @@ class ModelUnavailableError(InferenceError):
     """The requested model is unavailable to the backend."""
 
 
+class ModelRevisionError(InferenceError):
+    """The installed model does not match the approved artifact."""
+
+
 class InvalidInferenceResponseError(InferenceError):
     """The backend returned a response that violates its API contract."""
 

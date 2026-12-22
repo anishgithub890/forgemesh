@@ -15,6 +15,7 @@ from forgemesh.inference.errors import (
     InvalidInferenceResponseError,
     ModelUnavailableError,
 )
+from forgemesh.inference.model_registry import load_model_registry
 from forgemesh.inference.ollama import OllamaClient
 
 
@@ -22,6 +23,9 @@ class TestCLI(unittest.TestCase):
     def setUp(self):
         self.make_client = self.enterContext(patch("forgemesh.cli.OllamaClient"))
         self.client = self.make_client.return_value
+        self.client.check_model.side_effect = lambda: load_model_registry().require(
+            self.make_client.call_args.kwargs["settings"].model
+        )
         self.enterContext(patch.dict(os.environ, clear=True))
 
     def run_cli(self, *args):
@@ -43,6 +47,8 @@ class TestCLI(unittest.TestCase):
         self.assertIn("Model: qwen3:4b", stdout)
         self.assertIn("Socket timeout: 3s", stdout)
         self.assertIn("configured model is listed", stdout)
+        self.assertIn("Registry status: ready", stdout)
+        self.assertIn("License: Apache-2.0", stdout)
         self.assertEqual(stderr, "")
         self.client.check_model.assert_called_once_with()
         self.client.generate.assert_not_called()

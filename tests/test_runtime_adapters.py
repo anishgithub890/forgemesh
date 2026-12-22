@@ -14,6 +14,7 @@ from forgemesh.inference.errors import (
     UnsupportedRuntimeCapabilityError,
 )
 from forgemesh.inference.ollama import OllamaRuntimeAdapter
+from forgemesh.inference.model_registry import load_model_registry
 
 
 class TestRuntimeAdapters(unittest.TestCase):
@@ -44,13 +45,20 @@ class TestRuntimeAdapters(unittest.TestCase):
             connection = connect.return_value
             response = connection.getresponse.return_value.__enter__.return_value
             response.status = 200
-            response.read.return_value = json.dumps({
+            manifest = load_model_registry().require(settings.model)
+            inventory = {"models": [{"name": manifest.alias, "digest": manifest.digest,
+                                     "details": {"quantization_level": manifest.quantization}}]}
+            generation = {
                 "model": settings.model, "message": {"content": json.dumps(action)}, "done_reason": "stop",
-            }).encode()
+            }
+            response.read.side_effect = [json.dumps(data).encode() for data in (inventory, generation)]
             gateway = Gateway(settings, runtime=OllamaRuntimeAdapter())
             result = gateway.generate(GenerationRequest("Hello", response_schema=schema))
         self.assertEqual(gateway.runtime_metadata.capabilities, {"buffered", "response_schema"})
-        connect.assert_called_once_with("127.0.0.1", 11434, timeout=3)
+        self.assertEqual([call.args for call in connection.request.call_args_list],
+                         [("GET", "/api/tags"), ("POST", "/api/chat")])
+        self.assertTrue(all(call.args == ("127.0.0.1", 11434) and call.kwargs == {"timeout": 3}
+                            for call in connect.call_args_list))
         self.assertEqual(json.loads(connection.request.call_args.kwargs["body"])["format"], schema)
         self.assertEqual(parse_structured_generation(result).model_dump(), action)
 
