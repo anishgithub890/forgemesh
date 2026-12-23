@@ -15,6 +15,15 @@ from forgemesh.inference.errors import (
 TRANSIENT_STATUSES = frozenset({408, 429, 502, 503, 504})
 
 
+def is_transient_failure(error: BaseException) -> bool:
+    if isinstance(error, (QueueDeadlineExceeded, RequestDeadlineExceeded)):
+        return False
+    return (
+        isinstance(error, (InferenceConnectionError, InferenceTimeoutError))
+        or isinstance(error, InferenceServerError) and error.status in TRANSIENT_STATUSES
+    )
+
+
 class RetryPolicy:
     def __init__(
         self, *, max_attempts: int = 3, initial_backoff: float = 0.05, max_backoff: float = 0.5,
@@ -40,14 +49,7 @@ class RetryPolicy:
         return Deadline(self._clock() + seconds, self._clock)
 
     def wait_to_retry(self, error: InferenceError, failures: int, deadline: Deadline | None) -> bool:
-        if deadline is None or failures >= self._max_attempts:
-            return False
-        if isinstance(error, (QueueDeadlineExceeded, RequestDeadlineExceeded)):
-            return False
-        if not (
-            isinstance(error, (InferenceConnectionError, InferenceTimeoutError))
-            or isinstance(error, InferenceServerError) and error.status in TRANSIENT_STATUSES
-        ):
+        if deadline is None or failures >= self._max_attempts or not is_transient_failure(error):
             return False
         cap = self._initial_backoff
         for _ in range(failures - 1):

@@ -54,6 +54,19 @@ class QueueSaturated(InferenceError):
     """The async inference queue has no room for another waiting request."""
 
 
+class CircuitOpenError(InferenceError):
+    """The local model is cooling down or already has a recovery probe."""
+
+    def __init__(self, runtime: str, model: str, retry_after_seconds: float | None):
+        self.model = model
+        self.retry_after_seconds = retry_after_seconds
+        reason = (
+            "a recovery probe is in flight" if retry_after_seconds is None
+            else f"cooldown has {retry_after_seconds:g}s remaining"
+        )
+        super().__init__(f"Circuit for {runtime}/{model} is open: {reason}.")
+
+
 class RateLimitExceeded(InferenceError):
     """The token bucket cannot reserve the requested tokens."""
 

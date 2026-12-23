@@ -3,10 +3,11 @@
 import hashlib
 import json
 from collections.abc import Callable, Generator, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from forgemesh.application.circuit_breaker import CircuitBreaker
 from forgemesh.application.rate_limit import TokenBucket
 from forgemesh.application.response_cache import CacheScope, ResponseCache, ResponseCacheKey
 from forgemesh.application.retry import RetryPolicy
@@ -16,8 +17,8 @@ from forgemesh.config import OLLAMA_ENDPOINT, Settings
 from forgemesh.inference.contracts import Generation, StreamComplete, StreamEvent, StreamFailure, StreamText
 from forgemesh.inference.deadline import Deadline, remaining_timeout, use_deadline
 from forgemesh.inference.errors import (
-    IncompleteGenerationError, InferenceError, InvalidInferenceResponseError, NoRouteError, RequestDeadlineExceeded,
-    UnsupportedRuntimeCapabilityError,
+    CircuitOpenError, IncompleteGenerationError, InferenceError, InvalidInferenceResponseError, NoRouteError,
+    RequestDeadlineExceeded, UnsupportedRuntimeCapabilityError,
 )
 from forgemesh.inference.runtime import (
     BufferedRuntimeAdapter, CacheRevisionRuntime, LocalClientFactory, RuntimeAdapter, RuntimeCapability, RuntimeMetadata,
@@ -51,6 +52,7 @@ class Gateway:
         token_bucket: TokenBucket | None = None,
         response_cache: ResponseCache | None = None,
         retry_policy: RetryPolicy | None = None,
+        circuit_breaker: CircuitBreaker | None = None,
     ):
         if runtime is None:
             if client_factory is None:
@@ -65,6 +67,7 @@ class Gateway:
         self._token_bucket = token_bucket
         self._response_cache = response_cache
         self._retry = RetryPolicy() if retry_policy is None else retry_policy
+        self._circuit_breaker = circuit_breaker
 
     @property
     def runtime_metadata(self) -> RuntimeMetadata:
@@ -113,15 +116,25 @@ class Gateway:
         deadline = self._retry.deadline(request.deadline_seconds)
         failures = 0
         partial = False
+        excluded_alias = None
         try:
             while True:
-                with closing(self._stream_once(request)) as events:
+                with closing(self._stream_once(request, excluded_alias)) as events:
                     while True:
                         with use_deadline(deadline):
                             remaining_timeout()
                             event = next(events)
                             remaining_timeout()
                         if isinstance(event, StreamFailure) and not event.partial:
+                            if (
+                                isinstance(event.error, CircuitOpenError)
+                                and excluded_alias is None
+                                and request.model_alias is None
+                                and request.task_kind is not None
+                                and request.cache_policy not in ("mutation", "tool")
+                            ):
+                                excluded_alias = event.error.model
+                                break
                             failures += 1
                             if self._wait_to_retry(request, event.error, failures, deadline):
                                 break
@@ -134,10 +147,12 @@ class Gateway:
         except RequestDeadlineExceeded as error:
             yield StreamFailure(error, partial)
 
-    def _stream_once(self, request: GenerationRequest) -> Generator[StreamEvent, None, None]:
+    def _stream_once(
+        self, request: GenerationRequest, excluded_alias: str | None,
+    ) -> Generator[StreamEvent, None, None]:
         partial = False
         try:
-            settings, tokens = self._prepare(request, "stream")
+            settings, tokens = self._prepare(request, "stream", excluded_alias=excluded_alias)
             with self._admission(settings, tokens, request.queue_timeout_seconds) as settle:
                 if not isinstance(self._runtime, StreamingRuntimeAdapter):
                     raise UnsupportedRuntimeCapabilityError("The runtime has no streaming adapter.")
@@ -172,14 +187,19 @@ class Gateway:
         try:
             with self._scheduler.slot(timeout_seconds=remaining_timeout(timeout)):
                 remaining_timeout()
-                dispatched = True
-                yield settle
+                breaker = self._circuit_breaker
+                guard = breaker.protect(self.runtime_metadata.name, settings.model) if breaker else nullcontext()
+                with guard:
+                    dispatched = True
+                    yield settle
         except BaseException:
             if settle is not None and not dispatched:
                 settle(0)
             raise
 
-    def _prepare(self, request: GenerationRequest, capability: RuntimeCapability) -> tuple[Settings, int]:
+    def _prepare(
+        self, request: GenerationRequest, capability: RuntimeCapability, *, excluded_alias: str | None = None,
+    ) -> tuple[Settings, int]:
         if request.endpoint != OLLAMA_ENDPOINT:
             raise ValueError("Gateway generation requires the configured loopback Ollama endpoint.")
         settings = (
@@ -215,6 +235,7 @@ class Gateway:
                 )
             selected = self._router.select(
                 request.task_kind, required_tokens=tokens, required_capabilities=frozenset(required),
+                excluded_alias=excluded_alias,
             )
             settings = replace(
                 settings, model=selected.alias, context_size=min(settings.context_size, selected.context_limit),

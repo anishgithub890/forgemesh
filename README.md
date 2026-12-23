@@ -797,3 +797,26 @@ time caps queue admission and Ollama socket waits. Backoff uses bounded jitter.
 Permanent failures, mutation and tool requests, and streams that have emitted
 text run without retries. Synchronous runtimes must cooperate with deadlines
 for interruption inside a blocking operation.
+
+## Day 047 circuit breaker
+
+```sh
+uv run --locked python -m examples.day047_circuit_breaker
+uv run --locked python -m examples.day047_circuit_breaker --case incompatible
+uv run --locked python -m unittest discover -s tests -p test_circuit_breaker.py -v
+```
+
+Inject a `CircuitBreaker` into a long-lived `Gateway` to track transient
+dispatch failures separately for each runtime and model. The defaults open a
+circuit after three transient failures since the last success and allow one
+recovery probe after a 30-second cooldown. A successful probe closes the
+circuit. A transient probe failure restarts the cooldown. Request errors and
+cancellations do not count toward opening it.
+
+A task-routed stream rejected by an open circuit can try one other approved
+local model before emitting text. The router checks the installed revision,
+required capabilities, and context budget. Explicit model selections, tool
+and mutation requests, and buffered requests receive the circuit error
+directly. An interrupted stream keeps its original partial text and terminal
+error. The demos use a fixture runtime, a simulated inventory, and an
+injectable clock.

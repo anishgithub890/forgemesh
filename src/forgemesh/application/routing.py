@@ -32,6 +32,7 @@ class RuleBasedRouter:
         *,
         required_tokens: int = 0,
         required_capabilities: frozenset[RuntimeCapability] = frozenset({"buffered"}),
+        excluded_alias: str | None = None,
     ) -> ModelManifest:
         try:
             candidates = MODEL_PRIORITIES[TaskKind(task_kind)]
@@ -40,6 +41,9 @@ class RuleBasedRouter:
         inventory = self._read_inventory()
         rejected = []
         for alias in candidates:
+            if alias == excluded_alias:
+                rejected.append(f"{alias} was excluded")
+                continue
             try:
                 manifest = self._registry.require(alias)
                 verify_installed_model(manifest, inventory)
