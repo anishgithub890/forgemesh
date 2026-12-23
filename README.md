@@ -892,3 +892,41 @@ one slot, fills the waiting queue, then verifies that all overflow requests
 are rejected without dispatch and that the queue drains afterward. The
 command exits nonzero if the gate fails. These are local measurements with a
 mock runtime.
+
+## Day 051 state machines
+
+```sh
+uv sync --locked
+uv run --locked --offline python -m examples.day051_state_machines
+uv run --locked --offline python -m examples.day051_state_machines --case illegal
+uv run --locked --offline python -m examples.day051_state_machines --case unknown
+uv run --locked python -m unittest discover -s tests -p test_state_machine.py -v
+```
+
+The read-only workflow moves from `queued` to `acting` and then to
+`finished`, `rejected`, or `unresolved`. The transition table rejects unknown
+nodes and disallowed edges, including attempts to restart from a terminal
+state. The LangGraph prototype routes the existing bounded loop's result
+through this table and uses a scripted model and in-memory source.
+The `--case rejected` and `--case unresolved` demos exercise invalid
+model output and step-budget exhaustion.
+
+The prototype runs locally with LangSmith tracing disabled. LangGraph
+and LangSmith are development dependencies. See the
+[LangGraph Graph API](https://docs.langchain.com/oss/python/langgraph/use-graph-api).
+
+## Day 052 supervisor
+
+```sh
+uv run --locked --offline python -m examples.day052_supervisor
+uv run --locked --offline python -m examples.day052_supervisor --case invalid-role
+uv run --locked --offline python -m examples.day052_supervisor --case budget
+uv run --locked python -m unittest discover -s tests -p test_supervisor.py -v
+```
+
+The read-only supervisor assigns the research worker at the queued stage and
+uses the state machine to route the worker's result. The worker receives one
+caller-configured budget and uses the existing `search_code` allowlist. Role
+requests outside this workflow raise `RoleDeniedError` before the worker or
+model starts. The budget demo ends at `unresolved` after one model call with
+zero tool calls. All three scenarios use local fixtures.
