@@ -745,3 +745,21 @@ applies its configured limit to waiting requests. Overflow raises
 `QueueSaturated`. Cancellation and queue deadlines free waiting slots.
 Admitted results expose `queue_wait_seconds` in Python. The offline demo
 shows an overflow, cancellation, and a replacement request.
+
+## Day 044 streaming gateway
+
+```sh
+uv run --locked python -m examples.day044_streaming_gateway
+uv run --locked python -m examples.day044_streaming_gateway --case failure
+uv run --locked python -m examples.day044_streaming_gateway --case disconnect
+uv run --locked python -m unittest discover -s tests -p test_streaming_gateway.py -v
+```
+
+The synchronous gateway yields text chunks followed by a completion or
+failure event. A failure records whether text was already delivered.
+Closing the iterator releases the adapter connection and scheduler slot.
+The gateway uses one selected model for the whole stream.
+
+With local Ollama running, use
+`uv run --locked forgemesh ask "Say hello in one short sentence." --stream`
+to check the live CLI path.

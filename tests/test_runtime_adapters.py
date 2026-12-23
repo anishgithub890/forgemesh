@@ -54,7 +54,7 @@ class TestRuntimeAdapters(unittest.TestCase):
             response.read.side_effect = [json.dumps(data).encode() for data in (inventory, generation)]
             gateway = Gateway(settings, runtime=OllamaRuntimeAdapter())
             result = gateway.generate(GenerationRequest("Hello", response_schema=schema))
-        self.assertEqual(gateway.runtime_metadata.capabilities, {"buffered", "response_schema"})
+        self.assertEqual(gateway.runtime_metadata.capabilities, {"buffered", "response_schema", "stream"})
         self.assertEqual([call.args for call in connection.request.call_args_list],
                          [("GET", "/api/tags"), ("POST", "/api/chat")])
         self.assertTrue(all(call.args == ("127.0.0.1", 11434) and call.kwargs == {"timeout": 3}

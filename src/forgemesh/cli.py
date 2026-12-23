@@ -9,11 +9,11 @@ from typing import Annotated
 
 import typer
 
-from forgemesh.application.ask import ask_async, parse_structured_generation, stream_ask, structured_prompt
+from forgemesh.application.ask import ask_async, parse_structured_generation, structured_prompt
 from forgemesh.application.gateway import Gateway, GenerationRequest
 from forgemesh.application.routing import RuleBasedRouter, TaskKind
 from forgemesh.config import APPROVED_MODELS, Settings
-from forgemesh.inference.contracts import Generation, StructuredMessage
+from forgemesh.inference.contracts import Generation, StreamComplete, StreamEvent, StreamFailure, StructuredMessage
 from forgemesh.inference.errors import InferenceError, InvalidInferenceResponseError
 from forgemesh.inference.model_registry import load_model_registry
 from forgemesh.inference.ollama import AsyncOllamaClient, OllamaClient, OllamaRuntimeAdapter
@@ -31,18 +31,22 @@ ModelOption = Annotated[
 
 
 def _print_stream(
-    events: Generator[str | Generation, None, None],
+    events: Generator[StreamEvent, None, None],
 ) -> tuple[Generation, float | None]:
     start = time.perf_counter()
     first_text_seconds = None
     try:
         with closing(events):
             for event in events:
-                if isinstance(event, Generation):
-                    return event, first_text_seconds
+                if isinstance(event, StreamComplete):
+                    return event.generation, first_text_seconds
+                if isinstance(event, StreamFailure):
+                    if event.generation is not None:
+                        return event.generation, first_text_seconds
+                    raise event.error
                 if first_text_seconds is None:
                     first_text_seconds = time.perf_counter() - start
-                print(event, end="", flush=True)
+                print(event.text, end="", flush=True)
     finally:
         if first_text_seconds is not None:
             print(flush=True)
@@ -107,7 +111,8 @@ def ask(
         if async_mode:
             result = asyncio.run(ask_async(AsyncOllamaClient(settings), prompt))
         elif stream:
-            result, first_text_seconds = _print_stream(stream_ask(OllamaClient(settings=settings), prompt))
+            gateway = Gateway(settings, runtime=OllamaRuntimeAdapter(OllamaClient))
+            result, first_text_seconds = _print_stream(gateway.stream(GenerationRequest(prompt)))
         else:
             router = None
             if task_kind is not None and model is None:

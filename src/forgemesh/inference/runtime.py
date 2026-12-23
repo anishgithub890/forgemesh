@@ -1,7 +1,8 @@
 """Capability metadata and the in-process generation adapter contract."""
 
+from collections.abc import Generator
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Literal, Protocol, runtime_checkable
 
 from forgemesh.config import Settings
 
@@ -9,7 +10,7 @@ from .contracts import Generation, ModelClient
 from .errors import UnsupportedRuntimeCapabilityError
 
 
-RuntimeCapability = Literal["buffered", "response_schema"]
+RuntimeCapability = Literal["buffered", "response_schema", "stream"]
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,14 @@ class RuntimeAdapter(Protocol):
         ...
 
     def generate(self, prompt: str, *, settings: Settings, schema: dict | None = None) -> Generation:
+        ...
+
+
+@runtime_checkable
+class StreamingRuntimeAdapter(RuntimeAdapter, Protocol):
+    def stream(
+        self, prompt: str, *, settings: Settings, schema: dict | None = None,
+    ) -> Generator[str | Generation, None, None]:
         ...
 
 

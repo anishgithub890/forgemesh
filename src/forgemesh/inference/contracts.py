@@ -4,6 +4,8 @@ from typing import Annotated, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from .errors import InferenceError
+
 
 @dataclass(frozen=True)
 class Generation:
@@ -28,6 +30,26 @@ class Generation:
         del payload["queue_wait_seconds"]
         payload["complete"] = self.complete
         return payload
+
+
+@dataclass(frozen=True)
+class StreamText:
+    text: str
+
+
+@dataclass(frozen=True)
+class StreamComplete:
+    generation: Generation
+
+
+@dataclass(frozen=True)
+class StreamFailure:
+    error: InferenceError
+    partial: bool
+    generation: Generation | None = None
+
+
+StreamEvent = StreamText | StreamComplete | StreamFailure
 
 
 class ModelClient(Protocol):

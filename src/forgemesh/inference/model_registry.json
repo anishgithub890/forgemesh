@@ -7,7 +7,7 @@
       "runtime": "ollama",
       "quantization": "Q4_K_M",
       "context_limit": 8192,
-      "capabilities": ["buffered", "response_schema"],
+      "capabilities": ["buffered", "response_schema", "stream"],
       "license": "Apache-2.0",
       "source_url": "https://ollama.com/library/qwen3:4b-instruct"
     },
@@ -17,7 +17,7 @@
       "runtime": "ollama",
       "quantization": "Q4_K_M",
       "context_limit": 8192,
-      "capabilities": ["buffered", "response_schema"],
+      "capabilities": ["buffered", "response_schema", "stream"],
       "license": "Apache-2.0",
       "source_url": "https://ollama.com/library/qwen3:4b"
     },
@@ -27,7 +27,7 @@
       "runtime": "ollama",
       "quantization": "Q4_K_M",
       "context_limit": 8192,
-      "capabilities": ["buffered", "response_schema"],
+      "capabilities": ["buffered", "response_schema", "stream"],
       "license": "Apache-2.0",
       "source_url": "https://ollama.com/library/qwen3:4b-thinking"
     }

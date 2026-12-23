@@ -233,7 +233,7 @@ class OllamaClient:
 
 
 class OllamaRuntimeAdapter:
-    metadata = RuntimeMetadata("ollama", frozenset({"buffered", "response_schema"}))
+    metadata = RuntimeMetadata("ollama", frozenset({"buffered", "response_schema", "stream"}))
 
     def __init__(self, client_factory: Callable[..., OllamaClient] = OllamaClient):
         self._client_factory = client_factory
@@ -246,6 +246,17 @@ class OllamaRuntimeAdapter:
         if schema is None:
             return client.generate(prompt)
         return client.generate(prompt, schema=schema)
+
+    def stream(
+        self, prompt: str, *, settings: Settings, schema: dict | None = None,
+    ) -> Generator[str | Generation, None, None]:
+        client = self._client_factory(settings=settings)
+        manifest = client.check_model()
+        if "stream" not in manifest.capabilities:
+            raise UnsupportedRuntimeCapabilityError(f"Model {manifest.alias} does not support stream.")
+        if schema is not None and "response_schema" not in manifest.capabilities:
+            raise UnsupportedRuntimeCapabilityError(f"Model {manifest.alias} does not support response_schema.")
+        return client.stream(prompt) if schema is None else client.stream(prompt, schema=schema)
 
 
 class OllamaEmbeddingClient:

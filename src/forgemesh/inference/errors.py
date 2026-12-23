@@ -22,6 +22,10 @@ class InvalidInferenceResponseError(InferenceError):
     """The backend returned a response that violates its API contract."""
 
 
+class IncompleteGenerationError(InferenceError):
+    """A stream reached a final response without completing the generation."""
+
+
 class InferenceServerError(InferenceError):
     """The backend reported an HTTP error."""
 

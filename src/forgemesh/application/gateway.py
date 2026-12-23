@@ -1,15 +1,21 @@
-"""In-process gateway for buffered generation through the approved local route."""
+"""In-process gateway for generation through the approved local route."""
 
+from collections.abc import Callable, Generator, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 
 from forgemesh.application.rate_limit import TokenBucket
 from forgemesh.application.routing import RuleBasedRouter, TaskKind
 from forgemesh.application.scheduler import SingleConcurrencyScheduler
 from forgemesh.config import OLLAMA_ENDPOINT, Settings
-from forgemesh.inference.contracts import Generation
-from forgemesh.inference.errors import InvalidInferenceResponseError, NoRouteError, UnsupportedRuntimeCapabilityError
+from forgemesh.inference.contracts import Generation, StreamComplete, StreamEvent, StreamFailure, StreamText
+from forgemesh.inference.errors import (
+    IncompleteGenerationError, InferenceError, InvalidInferenceResponseError, NoRouteError,
+    UnsupportedRuntimeCapabilityError,
+)
 from forgemesh.inference.runtime import (
     BufferedRuntimeAdapter, LocalClientFactory, RuntimeAdapter, RuntimeCapability, RuntimeMetadata,
+    StreamingRuntimeAdapter,
 )
 from forgemesh.inference.token_budget import estimate_prompt_tokens, estimate_schema_tokens, validate_prompt_budget
 
@@ -52,6 +58,56 @@ class Gateway:
         return self._runtime.metadata
 
     def generate(self, request: GenerationRequest) -> Generation:
+        with self._admission(request, "buffered") as (settings, settle):
+            result = self._runtime.generate(request.prompt, settings=settings, schema=request.response_schema)
+            _check_result(result, settings, settle)
+        return result
+
+    def stream(self, request: GenerationRequest) -> Generator[StreamEvent, None, None]:
+        partial = False
+        try:
+            with self._admission(request, "stream") as (settings, settle):
+                if not isinstance(self._runtime, StreamingRuntimeAdapter):
+                    raise UnsupportedRuntimeCapabilityError("The runtime has no streaming adapter.")
+                with closing(self._runtime.stream(request.prompt, settings=settings, schema=request.response_schema)) as events:
+                    for event in events:
+                        if isinstance(event, Generation):
+                            _check_result(event, settings, settle)
+                            if event.complete:
+                                terminal = StreamComplete(event)
+                            else:
+                                terminal = StreamFailure(
+                                    IncompleteGenerationError("Incomplete generation."), partial, event,
+                                )
+                            break
+                        if not isinstance(event, str):
+                            raise InvalidInferenceResponseError("The runtime returned an invalid streaming event.")
+                        if event:
+                            partial = True
+                            yield StreamText(event)
+                    else:
+                        raise InvalidInferenceResponseError("Stream ended without a final generation result.")
+        except InferenceError as error:
+            terminal = StreamFailure(error, partial)
+        yield terminal
+
+    @contextmanager
+    def _admission(
+        self, request: GenerationRequest, capability: RuntimeCapability,
+    ) -> Iterator[tuple[Settings, Callable[[int], None] | None]]:
+        settings, tokens = self._prepare(request, capability)
+        settle = self._token_bucket.reserve(tokens) if self._token_bucket is not None else None
+        dispatched = False
+        try:
+            with self._scheduler.slot(timeout_seconds=request.queue_timeout_seconds):
+                dispatched = True
+                yield settings, settle
+        except BaseException:
+            if settle is not None and not dispatched:
+                settle(0)
+            raise
+
+    def _prepare(self, request: GenerationRequest, capability: RuntimeCapability) -> tuple[Settings, int]:
         if request.endpoint != OLLAMA_ENDPOINT:
             raise ValueError("Gateway generation requires the configured loopback Ollama endpoint.")
         settings = (
@@ -63,7 +119,7 @@ class Gateway:
         validate_prompt_budget(
             request.prompt, context_size=settings.context_size, max_output_tokens=settings.max_output_tokens,
         )
-        required: set[RuntimeCapability] = {"buffered"}
+        required = {capability}
         if request.response_schema is not None:
             required.add("response_schema")
         missing = required - self.runtime_metadata.capabilities
@@ -91,18 +147,11 @@ class Gateway:
             settings = replace(
                 settings, model=selected.alias, context_size=min(settings.context_size, selected.context_limit),
             )
-        settle = self._token_bucket.reserve(tokens) if self._token_bucket is not None else None
-        dispatched = False
-        try:
-            with self._scheduler.slot(timeout_seconds=request.queue_timeout_seconds):
-                dispatched = True
-                result = self._runtime.generate(request.prompt, settings=settings, schema=request.response_schema)
-                if result.model != settings.model:
-                    raise InvalidInferenceResponseError("The local runtime returned a different model than requested.")
-                if settle is not None and result.input_tokens is not None and result.output_tokens is not None:
-                    settle(result.input_tokens + result.output_tokens)
-        except BaseException:
-            if settle is not None and not dispatched:
-                settle(0)
-            raise
-        return result
+        return settings, tokens
+
+
+def _check_result(result: Generation, settings: Settings, settle: Callable[[int], None] | None) -> None:
+    if result.model != settings.model:
+        raise InvalidInferenceResponseError("The local runtime returned a different model than requested.")
+    if settle is not None and result.input_tokens is not None and result.output_tokens is not None:
+        settle(result.input_tokens + result.output_tokens)
