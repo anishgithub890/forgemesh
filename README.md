@@ -841,3 +841,29 @@ caller.
 The verified demo uses the scripted model and existing macOS fixture grader.
 The cancelled demo stops during the first model proposal. To save a trace,
 redirect stdout to a local file such as `/tmp/forgemesh-trace.jsonl`.
+
+## Day 049 metrics dashboard
+
+```sh
+uv run --locked python -m examples.day049_metrics_dashboard
+uv run --locked python -m examples.day049_metrics_dashboard --json
+uv run --locked python -m unittest discover -s tests -p test_gateway_metrics.py -v
+```
+
+Pass `GatewayMetrics()` as `Gateway(..., metrics=metrics)` and call
+`metrics.snapshot()` for the local test API. Each row groups admitted
+inference attempts by approved model alias and outcome. Cache hits and
+requests rejected before dispatch are outside these metrics. Retries that
+reach the backend count as separate attempts.
+
+The terminal dashboard shows inference duration, queue wait, time to first
+streamed text (TTFT), and reported output tokens. Inference duration runs
+from dispatch to completion, failure, or cancellation. Stream duration can
+include time waiting for the caller to consume text. Buffered responses and
+streams that end before their first text contribute no TTFT sample. The
+dashboard displays missing samples as `n/a`.
+
+P95 is the upper bound of the fixed histogram bucket containing the 95th
+percentile. JSON includes per-bucket counts and a final `null` bound for the
+overflow bucket. The terminal shows `>300` if P95 lands in overflow. The demo
+uses a fixture runtime and a controllable clock.

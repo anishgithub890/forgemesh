@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from forgemesh.application.circuit_breaker import CircuitBreaker
+from forgemesh.application.metrics import GatewayMetrics, InferenceAttempt
 from forgemesh.application.rate_limit import TokenBucket
 from forgemesh.application.response_cache import CacheScope, ResponseCache, ResponseCacheKey
 from forgemesh.application.retry import RetryPolicy
@@ -53,6 +54,7 @@ class Gateway:
         response_cache: ResponseCache | None = None,
         retry_policy: RetryPolicy | None = None,
         circuit_breaker: CircuitBreaker | None = None,
+        metrics: GatewayMetrics | None = None,
     ):
         if runtime is None:
             if client_factory is None:
@@ -68,6 +70,7 @@ class Gateway:
         self._response_cache = response_cache
         self._retry = RetryPolicy() if retry_policy is None else retry_policy
         self._circuit_breaker = circuit_breaker
+        self._metrics = metrics
 
     @property
     def runtime_metadata(self) -> RuntimeMetadata:
@@ -99,9 +102,11 @@ class Gateway:
                     cached, cache_hit=True, input_tokens=None, output_tokens=None, duration_seconds=0.0,
                     decode_duration_ns=None, load_duration_ns=None, queue_wait_seconds=None,
                 )
-        with self._admission(settings, tokens, request.queue_timeout_seconds) as settle:
+        with self._admission(settings, tokens, request.queue_timeout_seconds) as (settle, attempt):
             result = self._runtime.generate(request.prompt, settings=settings, schema=request.response_schema)
             _check_result(result, settings, settle)
+            if attempt is not None:
+                attempt.result(result)
         if cache is not None and key is not None and result.complete:
             # Skip the write if the model revision changed during generation.
             try:
@@ -153,13 +158,15 @@ class Gateway:
         partial = False
         try:
             settings, tokens = self._prepare(request, "stream", excluded_alias=excluded_alias)
-            with self._admission(settings, tokens, request.queue_timeout_seconds) as settle:
+            with self._admission(settings, tokens, request.queue_timeout_seconds) as (settle, attempt):
                 if not isinstance(self._runtime, StreamingRuntimeAdapter):
                     raise UnsupportedRuntimeCapabilityError("The runtime has no streaming adapter.")
                 with closing(self._runtime.stream(request.prompt, settings=settings, schema=request.response_schema)) as events:
                     for event in events:
                         if isinstance(event, Generation):
                             _check_result(event, settings, settle)
+                            if attempt is not None:
+                                attempt.result(event)
                             if event.complete:
                                 terminal = StreamComplete(event)
                             else:
@@ -170,6 +177,8 @@ class Gateway:
                         if not isinstance(event, str):
                             raise InvalidInferenceResponseError("The runtime returned an invalid streaming event.")
                         if event:
+                            if not partial and attempt is not None:
+                                attempt.first_text()
                             partial = True
                             yield StreamText(event)
                     else:
@@ -181,17 +190,19 @@ class Gateway:
     @contextmanager
     def _admission(
         self, settings: Settings, tokens: int, timeout: float | None,
-    ) -> Iterator[Callable[[int], None] | None]:
+    ) -> Iterator[tuple[Callable[[int], None] | None, InferenceAttempt | None]]:
         settle = self._token_bucket.reserve(tokens) if self._token_bucket is not None else None
         dispatched = False
         try:
-            with self._scheduler.slot(timeout_seconds=remaining_timeout(timeout)):
+            with self._scheduler.slot(timeout_seconds=remaining_timeout(timeout)) as waited:
                 remaining_timeout()
                 breaker = self._circuit_breaker
                 guard = breaker.protect(self.runtime_metadata.name, settings.model) if breaker else nullcontext()
                 with guard:
                     dispatched = True
-                    yield settle
+                    measurement = self._metrics.measure(settings.model, waited) if self._metrics else nullcontext()
+                    with measurement as attempt:
+                        yield settle, attempt
         except BaseException:
             if settle is not None and not dispatched:
                 settle(0)
