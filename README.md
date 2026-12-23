@@ -867,3 +867,28 @@ P95 is the upper bound of the fixed histogram bucket containing the 95th
 percentile. JSON includes per-bucket counts and a final `null` bound for the
 overflow bucket. The terminal shows `>300` if P95 lands in overflow. The demo
 uses a fixture runtime and a controllable clock.
+
+## Day 050 gateway load test
+
+```sh
+uv run --locked python -m examples.day050_gateway_load_test
+uv run --locked python -m unittest discover -s tests -p test_gateway_load.py -v
+```
+
+The default run exercises the buffered gateway with 32 requests per
+concurrency level (1, 4, 8, and 16), a 10 ms mock runtime delay, one active
+inference slot, and three waiting slots. Use `--concurrency`, `--requests`,
+`--model-latency-ms`, and `--max-waiting` to adjust the workload. Callers can
+enable bounded admission with `SingleConcurrencyScheduler(max_waiting=...)`.
+A full queue raises `QueueSaturated` before inference. Omitting the limit
+keeps the existing scheduler behavior.
+
+The report includes completed requests per second and nearest-rank P95 for
+successful requests. For each request, gateway overhead is end-to-end time
+minus its own measured queue wait and runtime duration. The mock-load gate
+requires gateway overhead P95 below 100 ms, serialized inference, and
+successful recovery after a deterministic overload probe. The probe holds
+one slot, fills the waiting queue, then verifies that all overflow requests
+are rejected without dispatch and that the queue drains afterward. The
+command exits nonzero if the gate fails. These are local measurements with a
+mock runtime.

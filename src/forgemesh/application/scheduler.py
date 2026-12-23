@@ -7,11 +7,14 @@ from math import isfinite
 from threading import TIMEOUT_MAX, Condition
 from time import monotonic
 
-from forgemesh.inference.errors import QueueDeadlineExceeded
+from forgemesh.inference.errors import QueueDeadlineExceeded, QueueSaturated
 
 
 class SingleConcurrencyScheduler:
-    def __init__(self) -> None:
+    def __init__(self, *, max_waiting: int | None = None) -> None:
+        if max_waiting is not None and (type(max_waiting) is not int or max_waiting < 0):
+            raise ValueError("The waiting limit must be a nonnegative integer.")
+        self._max_waiting = max_waiting
         self._condition = Condition()
         self._waiting: deque[object] = deque()
         self._active = False
@@ -30,6 +33,12 @@ class SingleConcurrencyScheduler:
         deadline = None if timeout_seconds is None else started + timeout_seconds
         ticket = object()
         with self._condition:
+            if (
+                self._max_waiting is not None
+                and (self._active or self._waiting)
+                and len(self._waiting) >= self._max_waiting
+            ):
+                raise QueueSaturated("The synchronous inference queue is full.")
             self._waiting.append(ticket)
             try:
                 while True:
