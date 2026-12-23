@@ -930,3 +930,22 @@ caller-configured budget and uses the existing `search_code` allowlist. Role
 requests outside this workflow raise `RoleDeniedError` before the worker or
 model starts. The budget demo ends at `unresolved` after one model call with
 zero tool calls. All three scenarios use local fixtures.
+
+## Day 053 planner
+
+```sh
+uv run --locked --offline python -m examples.day053_planner
+uv run --locked --offline python -m examples.day053_planner --case protected-path
+uv run --locked python -m unittest discover -s tests -p test_planner.py -v
+```
+
+Call `plan_task` with a structured model client, a task, a repository summary,
+and an exact list of approved repository paths. The result contains ordered
+`inspect`, `propose_change`, or `verify` steps with objectives, declared paths,
+and nonempty acceptance checks. Each declared path must match the approved
+scope exactly. Invalid approval paths, out-of-scope proposals, and incomplete
+or malformed responses fail before a plan is returned.
+
+The offline demo plans the empty-mean fixture under `src/stats.py`. The
+protected-path scenario requests `.env` and returns `PlanScopeError`.
+Acceptance checks describe evidence to collect in a later phase.
