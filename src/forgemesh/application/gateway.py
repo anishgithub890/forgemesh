@@ -1,10 +1,14 @@
 """In-process gateway for generation through the approved local route."""
 
+import hashlib
+import json
 from collections.abc import Callable, Generator, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
+from typing import Literal
 
 from forgemesh.application.rate_limit import TokenBucket
+from forgemesh.application.response_cache import CacheScope, ResponseCache, ResponseCacheKey
 from forgemesh.application.routing import RuleBasedRouter, TaskKind
 from forgemesh.application.scheduler import SingleConcurrencyScheduler
 from forgemesh.config import OLLAMA_ENDPOINT, Settings
@@ -14,7 +18,7 @@ from forgemesh.inference.errors import (
     UnsupportedRuntimeCapabilityError,
 )
 from forgemesh.inference.runtime import (
-    BufferedRuntimeAdapter, LocalClientFactory, RuntimeAdapter, RuntimeCapability, RuntimeMetadata,
+    BufferedRuntimeAdapter, CacheRevisionRuntime, LocalClientFactory, RuntimeAdapter, RuntimeCapability, RuntimeMetadata,
     StreamingRuntimeAdapter,
 )
 from forgemesh.inference.token_budget import estimate_prompt_tokens, estimate_schema_tokens, validate_prompt_budget
@@ -28,6 +32,8 @@ class GenerationRequest:
     response_schema: dict | None = None
     task_kind: TaskKind | None = None
     queue_timeout_seconds: float | None = None
+    cache_scope: CacheScope | None = None
+    cache_policy: Literal["read_only", "mutation", "tool"] | None = None
 
 
 class Gateway:
@@ -40,6 +46,7 @@ class Gateway:
         router: RuleBasedRouter | None = None,
         scheduler: SingleConcurrencyScheduler | None = None,
         token_bucket: TokenBucket | None = None,
+        response_cache: ResponseCache | None = None,
     ):
         if runtime is None:
             if client_factory is None:
@@ -52,21 +59,41 @@ class Gateway:
         self._router = router
         self._scheduler = SingleConcurrencyScheduler() if scheduler is None else scheduler
         self._token_bucket = token_bucket
+        self._response_cache = response_cache
 
     @property
     def runtime_metadata(self) -> RuntimeMetadata:
         return self._runtime.metadata
 
     def generate(self, request: GenerationRequest) -> Generation:
-        with self._admission(request, "buffered") as (settings, settle):
+        settings, tokens = self._prepare(request, "buffered")
+        cache = self._response_cache
+        key = self._cache_key(request, settings) if cache is not None else None
+        if cache is not None and key is not None:
+            cached = cache.get(key)
+            if cached is not None:
+                return replace(
+                    cached, cache_hit=True, input_tokens=None, output_tokens=None, duration_seconds=0.0,
+                    decode_duration_ns=None, load_duration_ns=None, queue_wait_seconds=None,
+                )
+        with self._admission(settings, tokens, request.queue_timeout_seconds) as settle:
             result = self._runtime.generate(request.prompt, settings=settings, schema=request.response_schema)
             _check_result(result, settings, settle)
+        if cache is not None and key is not None and result.complete:
+            # Skip the write if the model revision changed during generation.
+            try:
+                confirmed = self._cache_key(request, settings)
+            except InferenceError:
+                confirmed = None
+            if confirmed == key:
+                cache.put(key, result)
         return result
 
     def stream(self, request: GenerationRequest) -> Generator[StreamEvent, None, None]:
         partial = False
         try:
-            with self._admission(request, "stream") as (settings, settle):
+            settings, tokens = self._prepare(request, "stream")
+            with self._admission(settings, tokens, request.queue_timeout_seconds) as settle:
                 if not isinstance(self._runtime, StreamingRuntimeAdapter):
                     raise UnsupportedRuntimeCapabilityError("The runtime has no streaming adapter.")
                 with closing(self._runtime.stream(request.prompt, settings=settings, schema=request.response_schema)) as events:
@@ -93,15 +120,14 @@ class Gateway:
 
     @contextmanager
     def _admission(
-        self, request: GenerationRequest, capability: RuntimeCapability,
-    ) -> Iterator[tuple[Settings, Callable[[int], None] | None]]:
-        settings, tokens = self._prepare(request, capability)
+        self, settings: Settings, tokens: int, timeout: float | None,
+    ) -> Iterator[Callable[[int], None] | None]:
         settle = self._token_bucket.reserve(tokens) if self._token_bucket is not None else None
         dispatched = False
         try:
-            with self._scheduler.slot(timeout_seconds=request.queue_timeout_seconds):
+            with self._scheduler.slot(timeout_seconds=timeout):
                 dispatched = True
-                yield settings, settle
+                yield settle
         except BaseException:
             if settle is not None and not dispatched:
                 settle(0)
@@ -148,6 +174,23 @@ class Gateway:
                 settings, model=selected.alias, context_size=min(settings.context_size, selected.context_limit),
             )
         return settings, tokens
+
+    def _cache_key(self, request: GenerationRequest, settings: Settings) -> ResponseCacheKey | None:
+        if request.cache_policy != "read_only" or request.cache_scope is None:
+            return None
+        if not isinstance(self._runtime, CacheRevisionRuntime):
+            return None
+        revision = self._runtime.cache_model_revision(settings, request.response_schema)
+        if not revision:
+            return None
+        schema_sha256 = None
+        if request.response_schema is not None:
+            encoded = json.dumps(request.response_schema, sort_keys=True, separators=(",", ":"), allow_nan=False)
+            schema_sha256 = hashlib.sha256(encoded.encode()).hexdigest()
+        return ResponseCacheKey(
+            request.cache_scope, self.runtime_metadata.name, revision, settings,
+            hashlib.sha256(request.prompt.encode()).hexdigest(), schema_sha256,
+        )
 
 
 def _check_result(result: Generation, settings: Settings, settle: Callable[[int], None] | None) -> None:

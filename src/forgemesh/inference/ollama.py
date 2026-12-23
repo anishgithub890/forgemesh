@@ -240,22 +240,28 @@ class OllamaRuntimeAdapter:
 
     def generate(self, prompt: str, *, settings: Settings, schema: dict | None = None) -> Generation:
         client = self._client_factory(settings=settings)
-        manifest = client.check_model()
-        if schema is not None and "response_schema" not in manifest.capabilities:
-            raise UnsupportedRuntimeCapabilityError(f"Model {manifest.alias} does not support response_schema.")
+        self._check_model(client, schema)
         if schema is None:
             return client.generate(prompt)
         return client.generate(prompt, schema=schema)
+
+    def cache_model_revision(self, settings: Settings, schema: dict | None) -> str:
+        return self._check_model(self._client_factory(settings=settings), schema).digest
+
+    @staticmethod
+    def _check_model(client: OllamaClient, schema: dict | None) -> ModelManifest:
+        manifest = client.check_model()
+        if schema is not None and "response_schema" not in manifest.capabilities:
+            raise UnsupportedRuntimeCapabilityError(f"Model {manifest.alias} does not support response_schema.")
+        return manifest
 
     def stream(
         self, prompt: str, *, settings: Settings, schema: dict | None = None,
     ) -> Generator[str | Generation, None, None]:
         client = self._client_factory(settings=settings)
-        manifest = client.check_model()
+        manifest = self._check_model(client, schema)
         if "stream" not in manifest.capabilities:
             raise UnsupportedRuntimeCapabilityError(f"Model {manifest.alias} does not support stream.")
-        if schema is not None and "response_schema" not in manifest.capabilities:
-            raise UnsupportedRuntimeCapabilityError(f"Model {manifest.alias} does not support response_schema.")
         return client.stream(prompt) if schema is None else client.stream(prompt, schema=schema)
 
 

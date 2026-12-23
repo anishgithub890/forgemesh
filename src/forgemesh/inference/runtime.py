@@ -36,6 +36,13 @@ class StreamingRuntimeAdapter(RuntimeAdapter, Protocol):
         ...
 
 
+@runtime_checkable
+class CacheRevisionRuntime(RuntimeAdapter, Protocol):
+    def cache_model_revision(self, settings: Settings, schema: dict | None) -> str:
+        """Return the verified revision of the selected local model."""
+        ...
+
+
 class LocalClientFactory(Protocol):
     def __call__(self, *, settings: Settings) -> ModelClient:
         """Create a trusted local adapter for the selected settings."""

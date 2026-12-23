@@ -18,6 +18,7 @@ class Generation:
     decode_duration_ns: int | None = None
     load_duration_ns: int | None = None
     queue_wait_seconds: float | None = None
+    cache_hit: bool = False
 
     @property
     def complete(self) -> bool:
@@ -28,6 +29,7 @@ class Generation:
         del payload["decode_duration_ns"]
         del payload["load_duration_ns"]
         del payload["queue_wait_seconds"]
+        del payload["cache_hit"]
         payload["complete"] = self.complete
         return payload
 

@@ -763,3 +763,20 @@ The gateway uses one selected model for the whole stream.
 With local Ollama running, use
 `uv run --locked forgemesh ask "Say hello in one short sentence." --stream`
 to check the live CLI path.
+
+## Day 045 response caching
+
+```sh
+uv run --locked python -m examples.day045_response_caching
+uv run --locked python -m examples.day045_response_caching --case expiry
+uv run --locked python -m examples.day045_response_caching --case isolation
+uv run --locked python -m unittest discover -s tests -p test_response_cache.py -v
+```
+
+Buffered gateway callers can inject a bounded TTL cache and opt into reuse
+with a trusted owner, repository, and pinned commit. The key also includes
+the verified model revision, generation settings, prompt, and response
+schema. Mutation and tool requests bypass the cache. Complete results can
+be reused until expiry. A hit reports `cache_hit` to Python callers and
+consumes no model tokens. The offline demos exercise hits, expiry, and
+scope isolation.
