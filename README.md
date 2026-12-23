@@ -969,3 +969,24 @@ The call candidate has a citation and remains uncertain because the source
 index cannot establish runtime dispatch. The unsupported fixture asks about
 a dynamically loaded plugin and returns `uncertain` with no matching citation.
 The map uses local source indexes and runs without a model.
+
+## Day 055 research agent
+
+```sh
+uv run --locked --offline python -m examples.day055_research_agent
+uv run --locked --offline python -m examples.day055_research_agent --case hallucinated
+uv run --locked python -m unittest discover -s tests -p test_research_agent.py -v
+```
+
+Call `research` with a pinned snapshot, an index scope, a lexical retriever, and
+a query. It returns ranked evidence with the commit, path, byte and line
+ranges, and SHA-256 of the cited bytes. The researcher verifies each result
+against the snapshot and rejects the entire batch if a citation fails.
+Pass the returned candidates to `pack_context` to verify the evidence again
+and fit whole chunks into the prompt budget.
+
+The normal demo retrieves lines 4–5 of `src/graph_demo/worker.py` via BM25
+and packs the citation into context. The hallucinated case alters the
+claimed line range and returns `SnapshotError`. Citation verification
+establishes the exact source excerpt. Its relevance to a later claim
+still depends on what the excerpt says. The demos run locally without a model.
