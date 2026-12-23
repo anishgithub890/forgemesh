@@ -29,6 +29,10 @@ class IncompleteGenerationError(InferenceError):
 class InferenceServerError(InferenceError):
     """The backend reported an HTTP error."""
 
+    def __init__(self, message: str, *, status: int | None = None):
+        self.status = status
+        super().__init__(message)
+
 
 class UnsupportedRuntimeCapabilityError(InferenceError):
     """The active runtime cannot satisfy a requested generation capability."""
@@ -40,6 +44,10 @@ class NoRouteError(InferenceError):
 
 class QueueDeadlineExceeded(InferenceTimeoutError):
     """The request expired before an inference slot became available."""
+
+
+class RequestDeadlineExceeded(InferenceTimeoutError):
+    """The request has no remaining time for inference or recovery."""
 
 
 class QueueSaturated(InferenceError):

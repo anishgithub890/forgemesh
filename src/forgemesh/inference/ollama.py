@@ -6,11 +6,13 @@ from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException, HTTPResponse, RemoteDisconnected
+from socket import socket
 
 import httpx
 
 from forgemesh.config import OLLAMA_ENDPOINT, OLLAMA_HOST, OLLAMA_PORT, Settings
 from forgemesh.inference.contracts import Generation
+from forgemesh.inference.deadline import remaining_timeout
 from forgemesh.inference.embeddings import Embedding
 from forgemesh.inference.errors import (
     InferenceConnectionError,
@@ -118,22 +120,31 @@ def _check_status(status: int, path: str, model: str) -> None:
     if status == 404 and path == "/api/embed":
         raise ModelUnavailableError(f"Run `ollama pull {model}` to install the local embedding model.")
     if status != 200:
-        raise InferenceServerError(f"Ollama returned HTTP {status}.")
+        raise InferenceServerError(f"Ollama returned HTTP {status}.", status=status)
+
+
+def _refresh_socket_timeout(sock: socket | None, timeout: int) -> None:
+    available = remaining_timeout()
+    if sock is not None and available is not None:
+        sock.settimeout(min(timeout, available))
 
 
 @contextmanager
 def _open_response(
     method: str, path: str, payload: dict | None, *, timeout: int, model: str,
-) -> Iterator[HTTPResponse]:
-    connection = HTTPConnection(OLLAMA_HOST, OLLAMA_PORT, timeout=timeout)
+) -> Iterator[tuple[HTTPResponse, socket | None]]:
+    connection = HTTPConnection(OLLAMA_HOST, OLLAMA_PORT, timeout=remaining_timeout(timeout))
     body = None if payload is None else json.dumps(payload)
     headers = {} if payload is None else {"Content-Type": "application/json"}
     try:
         connection.request(method, path, body=body, headers=headers)
+        sock = connection.sock if remaining_timeout() is not None else None
+        _refresh_socket_timeout(sock, timeout)
         with connection.getresponse() as response:
             _check_status(response.status, path, model)
-            yield response
+            yield response, sock
     except TimeoutError as error:
+        remaining_timeout()
         raise InferenceTimeoutError(
             f"Ollama timed out (socket timeout {timeout}s). "
             "Check server load or adjust FORGEMESH_TIMEOUT."
@@ -152,8 +163,11 @@ def _open_response(
 def _request_json(
     method: str, path: str, payload: dict | None = None, *, timeout: int, model: str,
 ) -> dict:
-    with _open_response(method, path, payload, timeout=timeout, model=model) as response:
-        return _decode_response(response.read())
+    with _open_response(method, path, payload, timeout=timeout, model=model) as (response, sock):
+        _refresh_socket_timeout(sock, timeout)
+        body = response.read()
+        remaining_timeout()
+        return _decode_response(body)
 
 
 @dataclass(frozen=True)
@@ -208,8 +222,14 @@ class OllamaClient:
 
         with _open_response(
             "POST", "/api/chat", payload, timeout=self.settings.timeout, model=self.settings.model,
-        ) as response:
-            for line in response:
+        ) as (response, sock):
+            lines = iter(response)
+            while True:
+                _refresh_socket_timeout(sock, self.settings.timeout)
+                line = next(lines, None)
+                remaining_timeout()
+                if line is None:
+                    raise InvalidInferenceResponseError("Ollama stream ended before its final event.")
                 data = json.loads(line)
                 if not isinstance(data, dict):
                     raise InvalidInferenceResponseError("Ollama returned an invalid stream event.")
@@ -226,9 +246,6 @@ class OllamaClient:
                     elapsed = time.perf_counter() - start
                     result = _generation_result(data, "".join(fragments), elapsed)
                     break
-            else:
-                raise InvalidInferenceResponseError("Ollama stream ended before its final event.")
-
         yield result
 
 

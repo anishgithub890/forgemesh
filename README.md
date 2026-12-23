@@ -780,3 +780,20 @@ schema. Mutation and tool requests bypass the cache. Complete results can
 be reused until expiry. A hit reports `cache_hit` to Python callers and
 consumes no model tokens. The offline demos exercise hits, expiry, and
 scope isolation.
+
+## Day 046 timeouts and retries
+
+```sh
+uv run --locked python -m examples.day046_timeouts_retries
+uv run --locked python -m examples.day046_timeouts_retries --case permanent
+uv run --locked python -m examples.day046_timeouts_retries --case deadline
+uv run --locked python -m examples.day046_timeouts_retries --case partial
+uv run --locked python -m unittest discover -s tests -p test_timeouts_retries.py -v
+```
+
+Set `--deadline SECONDS` on synchronous `forgemesh ask` to use a monotonic
+request budget and up to three attempts for transient failures. The remaining
+time caps queue admission and Ollama socket waits. Backoff uses bounded jitter.
+Permanent failures, mutation and tool requests, and streams that have emitted
+text run without retries. Synchronous runtimes must cooperate with deadlines
+for interruption inside a blocking operation.

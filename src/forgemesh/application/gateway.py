@@ -9,12 +9,14 @@ from typing import Literal
 
 from forgemesh.application.rate_limit import TokenBucket
 from forgemesh.application.response_cache import CacheScope, ResponseCache, ResponseCacheKey
+from forgemesh.application.retry import RetryPolicy
 from forgemesh.application.routing import RuleBasedRouter, TaskKind
 from forgemesh.application.scheduler import SingleConcurrencyScheduler
 from forgemesh.config import OLLAMA_ENDPOINT, Settings
 from forgemesh.inference.contracts import Generation, StreamComplete, StreamEvent, StreamFailure, StreamText
+from forgemesh.inference.deadline import Deadline, remaining_timeout, use_deadline
 from forgemesh.inference.errors import (
-    IncompleteGenerationError, InferenceError, InvalidInferenceResponseError, NoRouteError,
+    IncompleteGenerationError, InferenceError, InvalidInferenceResponseError, NoRouteError, RequestDeadlineExceeded,
     UnsupportedRuntimeCapabilityError,
 )
 from forgemesh.inference.runtime import (
@@ -34,6 +36,7 @@ class GenerationRequest:
     queue_timeout_seconds: float | None = None
     cache_scope: CacheScope | None = None
     cache_policy: Literal["read_only", "mutation", "tool"] | None = None
+    deadline_seconds: float | None = None
 
 
 class Gateway:
@@ -47,6 +50,7 @@ class Gateway:
         scheduler: SingleConcurrencyScheduler | None = None,
         token_bucket: TokenBucket | None = None,
         response_cache: ResponseCache | None = None,
+        retry_policy: RetryPolicy | None = None,
     ):
         if runtime is None:
             if client_factory is None:
@@ -60,12 +64,28 @@ class Gateway:
         self._scheduler = SingleConcurrencyScheduler() if scheduler is None else scheduler
         self._token_bucket = token_bucket
         self._response_cache = response_cache
+        self._retry = RetryPolicy() if retry_policy is None else retry_policy
 
     @property
     def runtime_metadata(self) -> RuntimeMetadata:
         return self._runtime.metadata
 
     def generate(self, request: GenerationRequest) -> Generation:
+        deadline = self._retry.deadline(request.deadline_seconds)
+        failures = 0
+        with use_deadline(deadline):
+            while True:
+                remaining_timeout()
+                try:
+                    result = self._generate_once(request)
+                    remaining_timeout()
+                    return result
+                except InferenceError as error:
+                    failures += 1
+                    if not self._wait_to_retry(request, error, failures, deadline):
+                        raise
+
+    def _generate_once(self, request: GenerationRequest) -> Generation:
         settings, tokens = self._prepare(request, "buffered")
         cache = self._response_cache
         key = self._cache_key(request, settings) if cache is not None else None
@@ -90,6 +110,31 @@ class Gateway:
         return result
 
     def stream(self, request: GenerationRequest) -> Generator[StreamEvent, None, None]:
+        deadline = self._retry.deadline(request.deadline_seconds)
+        failures = 0
+        partial = False
+        try:
+            while True:
+                with closing(self._stream_once(request)) as events:
+                    while True:
+                        with use_deadline(deadline):
+                            remaining_timeout()
+                            event = next(events)
+                            remaining_timeout()
+                        if isinstance(event, StreamFailure) and not event.partial:
+                            failures += 1
+                            if self._wait_to_retry(request, event.error, failures, deadline):
+                                break
+                        if isinstance(event, StreamText):
+                            partial = True
+                            yield event
+                        else:
+                            yield event
+                            return
+        except RequestDeadlineExceeded as error:
+            yield StreamFailure(error, partial)
+
+    def _stream_once(self, request: GenerationRequest) -> Generator[StreamEvent, None, None]:
         partial = False
         try:
             settings, tokens = self._prepare(request, "stream")
@@ -125,7 +170,8 @@ class Gateway:
         settle = self._token_bucket.reserve(tokens) if self._token_bucket is not None else None
         dispatched = False
         try:
-            with self._scheduler.slot(timeout_seconds=timeout):
+            with self._scheduler.slot(timeout_seconds=remaining_timeout(timeout)):
+                remaining_timeout()
                 dispatched = True
                 yield settle
         except BaseException:
@@ -191,6 +237,11 @@ class Gateway:
             request.cache_scope, self.runtime_metadata.name, revision, settings,
             hashlib.sha256(request.prompt.encode()).hexdigest(), schema_sha256,
         )
+
+    def _wait_to_retry(
+        self, request: GenerationRequest, error: InferenceError, failures: int, deadline: Deadline | None,
+    ) -> bool:
+        return request.cache_policy not in ("mutation", "tool") and self._retry.wait_to_retry(error, failures, deadline)
 
 
 def _check_result(result: Generation, settings: Settings, settle: Callable[[int], None] | None) -> None:

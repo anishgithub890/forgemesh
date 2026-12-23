@@ -96,6 +96,7 @@ def ask(
     structured: Annotated[bool, typer.Option("--structured", help="Return a validated action")] = False,
     async_mode: Annotated[bool, typer.Option("--async", help="Use async HTTP for buffered answers")] = False,
     task_kind: Annotated[TaskKind | None, typer.Option("--task-kind", help="Select a local model by task")] = None,
+    deadline: Annotated[float | None, typer.Option("--deadline", help="Total synchronous request budget in seconds")] = None,
 ) -> None:
     """Ask the local Qwen model."""
     first_text_seconds = None
@@ -106,13 +107,15 @@ def ask(
             raise ValueError("--async supports text and --json output only.")
         if task_kind is not None and (async_mode or stream):
             raise ValueError("--task-kind requires synchronous buffered generation.")
+        if deadline is not None and async_mode:
+            raise ValueError("--deadline requires synchronous generation.")
 
         settings = Settings.from_env(model_override=model)
         if async_mode:
             result = asyncio.run(ask_async(AsyncOllamaClient(settings), prompt))
         elif stream:
             gateway = Gateway(settings, runtime=OllamaRuntimeAdapter(OllamaClient))
-            result, first_text_seconds = _print_stream(gateway.stream(GenerationRequest(prompt)))
+            result, first_text_seconds = _print_stream(gateway.stream(GenerationRequest(prompt, deadline_seconds=deadline)))
         else:
             router = None
             if task_kind is not None and model is None:
@@ -121,12 +124,14 @@ def ask(
             if structured:
                 request = GenerationRequest(
                     structured_prompt(prompt), model_alias=model, response_schema=StructuredMessage.model_json_schema(),
-                    task_kind=task_kind,
+                    task_kind=task_kind, deadline_seconds=deadline,
                 )
                 message = parse_structured_generation(gateway.generate(request))
                 print(message.model_dump_json(indent=2))
                 return
-            result = gateway.generate(GenerationRequest(prompt, model_alias=model, task_kind=task_kind))
+            result = gateway.generate(
+                GenerationRequest(prompt, model_alias=model, task_kind=task_kind, deadline_seconds=deadline),
+            )
 
     if json_output:
         print(json.dumps(
