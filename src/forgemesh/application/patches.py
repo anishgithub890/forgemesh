@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from difflib import unified_diff
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
 
 from forgemesh.repository import MAX_FILE_BYTES, Snapshot, SnapshotError, _git
 
@@ -19,6 +22,14 @@ HUNK = re.compile(r"@@ -[0-9]{1,9}(?:,([0-9]{1,9}))? \+[0-9]{1,9}(?:,([0-9]{1,9}
 
 class PatchRejected(ValueError):
     """A proposed diff failed the patch policy or applicability check."""
+
+
+class ProposePatchAction(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["propose_patch"]
+    path: Annotated[str, Field(min_length=1, max_length=256)]
+    diff: Annotated[str, Field(min_length=1, max_length=MAX_PATCH_BYTES)]
 
 
 @dataclass(frozen=True)

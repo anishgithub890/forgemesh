@@ -990,3 +990,24 @@ and packs the citation into context. The hallucinated case alters the
 claimed line range and returns `SnapshotError`. Citation verification
 establishes the exact source excerpt. Its relevance to a later claim
 still depends on what the excerpt says. The demos run locally without a model.
+
+## Day 056 developer agent
+
+```sh
+uv run --locked --offline python -m examples.day056_developer_agent
+uv run --locked --offline python -m examples.day056_developer_agent --case out-of-scope
+uv run --locked python -m unittest discover -s tests -p test_developer_agent.py -v
+```
+
+Call `develop_patch` with a typed plan, research evidence, the pinned snapshot
+and index scope, and a caller-approved list of editable paths. The developer
+packs verified evidence from the plan's scope and requests one structured
+unified diff. The target must be a planned change, be independently approved,
+and have a source excerpt in the packed context. The model interface accepts
+only a structured patch proposal. The existing validator checks unified-diff
+syntax, size, and applicability with a fixed Git check on a temporary copy.
+
+The normal demo returns a patch candidate, with base and diff hashes, for
+`src/stats.py`. The out-of-scope demo asks to modify `tests/test_stats.py` and
+returns `PatchRejected`. Both report whether the snapshot and source checkout
+were unchanged. The demos run without Ollama.

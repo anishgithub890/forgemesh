@@ -8,7 +8,7 @@ from typing import Annotated, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from forgemesh.application.git_review import capture_review_base
-from forgemesh.application.patches import MAX_PATCH_BYTES, PatchCandidate, validate_patch
+from forgemesh.application.patches import PatchCandidate, ProposePatchAction, validate_patch
 from forgemesh.application.snapshot_tools import make_snapshot_registry
 from forgemesh.application.tracing import LocalTracer, Span, Stage, trace_span
 from forgemesh.application.verification import VerificationReport, verify_fixture_candidate
@@ -17,14 +17,6 @@ from forgemesh.inference.contracts import FinishAction, Generation, SearchCodeAc
 from forgemesh.inference.errors import InferenceError, InvalidInferenceResponseError
 from forgemesh.repository import Snapshot, SnapshotError, inspect_repository
 from forgemesh.verification_fixture import SOURCE_PATH
-
-
-class ProposePatchAction(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    type: Literal["propose_patch"]
-    path: Annotated[str, Field(min_length=1, max_length=256)]
-    diff: Annotated[str, Field(min_length=1, max_length=MAX_PATCH_BYTES)]
 
 
 class RepairMessage(BaseModel):
