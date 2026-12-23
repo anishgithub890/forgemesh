@@ -730,3 +730,18 @@ atomic operation. Read server time and clamp it against the saved high-water
 mark. Keep related keys in one hash slot for clustered execution, and retain
 pending reservations until they have been settled or reconciled.
 [Valkey EVAL](https://valkey.io/commands/eval/) · [Valkey TIME](https://valkey.io/commands/time/)
+
+## Day 043 inference queue
+
+```sh
+uv run --locked python -m examples.day043_inference_queue
+uv run --locked python -m examples.day043_inference_queue --expire
+uv run --locked python -m unittest discover -s tests -p test_inference_queue.py -v
+```
+
+Async callers on one event loop can share an `AsyncInferenceQueue` through
+`ask_async(..., queue=queue)`. The queue admits one generation at a time and
+applies its configured limit to waiting requests. Overflow raises
+`QueueSaturated`. Cancellation and queue deadlines free waiting slots.
+Admitted results expose `queue_wait_seconds` in Python. The offline demo
+shows an overflow, cancellation, and a replacement request.

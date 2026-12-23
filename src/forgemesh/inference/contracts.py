@@ -15,6 +15,7 @@ class Generation:
     finish_reason: str | None
     decode_duration_ns: int | None = None
     load_duration_ns: int | None = None
+    queue_wait_seconds: float | None = None
 
     @property
     def complete(self) -> bool:
@@ -24,6 +25,7 @@ class Generation:
         payload = asdict(self)
         del payload["decode_duration_ns"]
         del payload["load_duration_ns"]
+        del payload["queue_wait_seconds"]
         payload["complete"] = self.complete
         return payload
 

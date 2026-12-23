@@ -1,7 +1,9 @@
 from collections.abc import Generator
+from dataclasses import replace
 
 from pydantic import ValidationError
 
+from forgemesh.application.inference_queue import AsyncInferenceQueue
 from forgemesh.inference.contracts import (
     AsyncModelClient,
     Generation,
@@ -23,9 +25,21 @@ class AskService:
         return self.client.generate(prompt)
 
 
-async def ask_async(client: AsyncModelClient, prompt: str) -> Generation:
+async def ask_async(
+    client: AsyncModelClient,
+    prompt: str,
+    *,
+    queue: AsyncInferenceQueue | None = None,
+    queue_timeout_seconds: float | None = None,
+) -> Generation:
     _validate_prompt(prompt)
-    return await client.generate(prompt)
+    if queue is None:
+        if queue_timeout_seconds is not None:
+            raise ValueError("A queue timeout requires an inference queue.")
+        return await client.generate(prompt)
+    async with queue.slot(timeout_seconds=queue_timeout_seconds) as waited:
+        result = await client.generate(prompt)
+    return replace(result, queue_wait_seconds=waited)
 
 
 def stream_ask(

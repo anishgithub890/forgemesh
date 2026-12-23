@@ -38,6 +38,10 @@ class QueueDeadlineExceeded(InferenceTimeoutError):
     """The request expired before an inference slot became available."""
 
 
+class QueueSaturated(InferenceError):
+    """The async inference queue has no room for another waiting request."""
+
+
 class RateLimitExceeded(InferenceError):
     """The token bucket cannot reserve the requested tokens."""
 
