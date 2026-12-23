@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from forgemesh.application.git_review import capture_review_base
 from forgemesh.application.patches import MAX_PATCH_BYTES, PatchCandidate, validate_patch
 from forgemesh.application.snapshot_tools import make_snapshot_registry
+from forgemesh.application.tracing import LocalTracer, Span, Stage, trace_span
 from forgemesh.application.verification import VerificationReport, verify_fixture_candidate
 from forgemesh.executor import SandboxExecutor
 from forgemesh.inference.contracts import FinishAction, Generation, SearchCodeAction, ToolCall
@@ -72,33 +73,43 @@ def _proposal(client: RepairClient, context: RepairContext) -> FinishAction | Se
         raise InvalidInferenceResponseError("The repair proposal did not match the action schema.") from error
 
 
-def _run_pinned_repair(snapshot: Snapshot, goal: str, client: RepairClient, executor: SandboxExecutor) -> RepairReport:
+def _run_pinned_repair(
+    snapshot: Snapshot, goal: str, client: RepairClient, executor: SandboxExecutor,
+    tracer: LocalTracer | None, root: Span | None,
+) -> RepairReport:
     context = RepairContext(goal, snapshot.commit)
     report = RepairReport(snapshot.commit)
     trace: list[RepairEvent] = []
 
     try:
-        first = _proposal(client, context)
+        with trace_span(tracer, Stage.MODEL, parent=root):
+            first = _proposal(client, context)
         trace.append(RepairEvent("proposal", first.type))
         if not isinstance(first, SearchCodeAction):
             return replace(report, trace=tuple(trace), detail="The run ended before a snapshot search and verified patch.")
 
-        tools = make_snapshot_registry(snapshot)
-        call = ToolCall(type="tool_call", call_id="repair-search-1", tool=first.tool, args=first.args.model_dump())
-        observation = tools.dispatch(call.model_dump_json())
-        assert isinstance(observation.result, str)
-        matches = json.loads(observation.result)
+        with trace_span(tracer, Stage.RETRIEVAL, parent=root) as retrieval:
+            tools = make_snapshot_registry(snapshot)
+            call = ToolCall(type="tool_call", call_id="repair-search-1", tool=first.tool, args=first.args.model_dump())
+            with trace_span(tracer, Stage.TOOL, parent=retrieval):
+                observation = tools.dispatch(call.model_dump_json())
+            assert isinstance(observation.result, str)
+            matches = json.loads(observation.result)
         trace.append(RepairEvent("observation", observation.tool, matches))
         if not matches:
             return replace(report, trace=tuple(trace), detail="The snapshot search found no evidence for the repair.")
 
-        second = _proposal(client, replace(context, search_result=observation.result))
+        with trace_span(tracer, Stage.MODEL, parent=root):
+            second = _proposal(client, replace(context, search_result=observation.result))
         trace.append(RepairEvent("proposal", second.type))
         if not isinstance(second, ProposePatchAction):
             return replace(report, trace=tuple(trace), detail="The run ended before an independently verified patch.")
 
-        candidate = validate_patch(snapshot, second.path, second.diff, allowed_paths={SOURCE_PATH})
-        verification = verify_fixture_candidate(snapshot, candidate, executor)
+        with trace_span(tracer, Stage.VERIFICATION, parent=root) as check:
+            candidate = validate_patch(snapshot, second.path, second.diff, allowed_paths={SOURCE_PATH})
+            verification = verify_fixture_candidate(snapshot, candidate, executor)
+            if check is not None and verification.verdict != "verified":
+                check.mark_unresolved()
     except (ValueError, InferenceError) as error:
         return replace(report, trace=tuple(trace), detail=str(error))
     trace.append(RepairEvent("verification", verification.verdict, verification.candidate_sha256))
@@ -108,11 +119,24 @@ def _run_pinned_repair(snapshot: Snapshot, goal: str, client: RepairClient, exec
     )
 
 
-def repair_fixture(repo: Path, goal: str, client: RepairClient, executor: SandboxExecutor) -> RepairReport:
-    if not goal.strip():
-        raise ValueError("Repair goal cannot be empty.")
+def repair_fixture(
+    repo: Path, goal: str, client: RepairClient, executor: SandboxExecutor, *, tracer: LocalTracer | None = None,
+) -> RepairReport:
+    with trace_span(tracer, Stage.REPAIR) as root:
+        if not goal.strip():
+            raise ValueError("Repair goal cannot be empty.")
+        report = _repair_and_check_source(repo, goal, client, executor, tracer, root)
+        if root is not None and report.verdict != "verified":
+            root.mark_unresolved()
+        return report
+
+
+def _repair_and_check_source(
+    repo: Path, goal: str, client: RepairClient, executor: SandboxExecutor,
+    tracer: LocalTracer | None, root: Span | None,
+) -> RepairReport:
     with capture_review_base(repo, selected_paths={SOURCE_PATH}) as base:
-        report = _run_pinned_repair(base.snapshot, goal, client, executor)
+        report = _run_pinned_repair(base.snapshot, goal, client, executor, tracer, root)
         try:
             source = inspect_repository(base.source_root)
         except SnapshotError as error:

@@ -820,3 +820,24 @@ and mutation requests, and buffered requests receive the circuit error
 directly. An interrupted stream keeps its original partial text and terminal
 error. The demos use a fixture runtime, a simulated inventory, and an
 injectable clock.
+
+## Day 048 tracing
+
+```sh
+uv run --locked python -m examples.day048_tracing
+uv run --locked python -m examples.day048_tracing --case cancelled
+uv run --locked python -m unittest discover -s tests -p test_tracing.py -v
+```
+
+Pass `LocalTracer(output)` to `repair_fixture(..., tracer=tracer)` to export
+local JSONL for the statistics repair. Each run links its model proposals,
+snapshot retrieval, tool dispatch, and verification spans through generated
+IDs. The export contains fixed stage names, timestamps, monotonic durations,
+outcomes, and error categories. Goals, model responses, tool inputs and
+outputs, repository paths, grader output, and exception messages stay out
+of the trace. Cancellation records the active spans and propagates to the
+caller.
+
+The verified demo uses the scripted model and existing macOS fixture grader.
+The cancelled demo stops during the first model proposal. To save a trace,
+redirect stdout to a local file such as `/tmp/forgemesh-trace.jsonl`.
