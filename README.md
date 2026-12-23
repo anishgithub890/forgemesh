@@ -949,3 +949,23 @@ or malformed responses fail before a plan is returned.
 The offline demo plans the empty-mean fixture under `src/stats.py`. The
 protected-path scenario requests `.env` and returns `PlanScopeError`.
 Acceptance checks describe evidence to collect in a later phase.
+
+## Day 054 architecture agent
+
+```sh
+uv run --locked --offline python -m examples.day054_architecture_agent
+uv run --locked --offline python -m examples.day054_architecture_agent --case unsupported
+uv run --locked python -m unittest discover -s tests -p test_architecture_agent.py -v
+```
+
+Call `map_architecture` with a pinned snapshot, its Python inventory, and a
+focus module. The read-only map includes declarations and one hop of incoming
+and outgoing dependencies. The report pins the commit. Module records carry
+file SHA-256 values and declaration ranges, and dependency records cite the
+source file hash and the relevant span.
+
+The normal fixture supports the static import from `entry.py` to `worker.py`.
+The call candidate has a citation and remains uncertain because the source
+index cannot establish runtime dispatch. The unsupported fixture asks about
+a dynamically loaded plugin and returns `uncertain` with no matching citation.
+The map uses local source indexes and runs without a model.

@@ -34,7 +34,10 @@ def build_dependency_graph(
         module = ".".join(parts[:-1] if path.name == "__init__.py" else parts)
         if module:
             paths_by_module[module].append(file.path)
-            graph.add_node(file.path, module=module, sha256=file.sha256, diagnostic=file.diagnostic)
+            graph.add_node(
+                file.path, module=module, sha256=file.sha256, diagnostic=file.diagnostic,
+                declarations=file.symbols,
+            )
 
     modules = {module: paths[0] for module, paths in paths_by_module.items() if len(paths) == 1}
     for path, node in graph.nodes(data=True):
