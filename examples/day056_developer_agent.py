@@ -24,12 +24,13 @@ from forgemesh.vector_index import IndexScope
 
 
 class ScriptedDeveloper:
-    def __init__(self, *, path: str = SOURCE_PATH):
+    def __init__(self, *, path: str = SOURCE_PATH, revised_text: str = REPAIRED_SOURCE):
         self.path = path
+        self.revised_text = revised_text
 
     def generate(self, prompt: str, *, schema: dict) -> Generation:
         diff = "".join(unified_diff(
-            BASELINE_SOURCE.splitlines(keepends=True), REPAIRED_SOURCE.splitlines(keepends=True),
+            BASELINE_SOURCE.splitlines(keepends=True), self.revised_text.splitlines(keepends=True),
             fromfile=f"a/{self.path}", tofile=f"b/{self.path}",
         ))
         action = {"type": "propose_patch", "path": self.path, "diff": diff}

@@ -1031,3 +1031,23 @@ and candidate profiles and reports the checks, verdict, and candidate diff
 hash. The grader accepts the exact approved statistics repair and stages the
 corresponding source and independent tests in its sandbox. The demo uses a
 scripted model. The focused unit tests use a fake executor.
+
+## Day 058 debug agent
+
+```sh
+uv run --locked --offline python -m examples.day058_debug_agent
+uv run --locked --offline python -m examples.day058_debug_agent --case repeated
+uv run --locked python -m unittest discover -s tests -p test_debug_agent.py -v
+```
+
+The debug loop checks that each verifier report matches the current candidate
+and pinned base. A complete failed statistics check yields only allowlisted
+failed test IDs and the remaining replacement budget. A repeated set of
+failed IDs stops the run even if the diff or grader output changed. An
+unchanged proposal, an out-of-scope replacement, or missing usable evidence
+also ends the run as unresolved.
+
+Both demos inject the initial test failure. The normal demo proposes the
+approved repair and verifies it using the macOS fixture grader. The repeated
+case injects the same failed check for a different patch and reports
+`repeated_failure` after one replacement. Both use a scripted developer model.

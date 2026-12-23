@@ -50,7 +50,7 @@ def _evidence(profile: str, result: ExecutionResult) -> StageEvidence:
     )
 
 
-def _completed_checks(stage: StageEvidence) -> dict[str, str] | None:
+def completed_fixture_checks(stage: StageEvidence) -> dict[str, str] | None:
     expected = {REGRESSION_ID, ACCEPTANCE_ID}
     checks = stage.checks or ()
     outcomes = {item.test_id: item.outcome for item in checks}
@@ -92,7 +92,7 @@ def verify_fixture_candidate(
         report = replace(report, profile_revision=grader_revision())
         baseline = _evidence(BASELINE_PROFILE, executor.run(BASELINE_PROFILE))
         report = replace(report, baseline=baseline)
-        if _completed_checks(baseline) != {REGRESSION_ID: "passed", ACCEPTANCE_ID: "failed"}:
+        if completed_fixture_checks(baseline) != {REGRESSION_ID: "passed", ACCEPTANCE_ID: "failed"}:
             return replace(report, detail="Baseline did not establish the expected failure and regression pass.")
 
         result = executor.run(CANDIDATE_PROFILE, timeout_seconds=candidate_timeout_seconds)
@@ -101,7 +101,7 @@ def verify_fixture_candidate(
         return replace(report, detail=f"Grader is unavailable: {error}")
 
     report = replace(report, candidate=stage)
-    outcomes = _completed_checks(stage)
+    outcomes = completed_fixture_checks(stage)
     if outcomes is None:
         return replace(report, detail=f"Candidate check did not produce complete evidence (status: {stage.status}).")
     if stage.failure_ids:
