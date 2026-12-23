@@ -12,12 +12,13 @@ from examples.day019_independent_tests import REPOSITORY_TEST, create_statistics
 from examples.day053_planner import REPOSITORY_SUMMARY, TASK, ScriptedPlanner
 from forgemesh.application.patches import PatchRejected
 from forgemesh.application.workflow.developer import develop_patch
-from forgemesh.application.workflow.planner import plan_task
+from forgemesh.application.workflow.planner import TaskPlan, plan_task
 from forgemesh.application.workflow.research import research
 from forgemesh.bm25 import BM25Index
 from forgemesh.code_chunking import chunk_python_snapshot
 from forgemesh.inference.contracts import Generation
-from forgemesh.repository import export_snapshot, inspect_repository, inventory_repository
+from forgemesh.repository import RepositoryInventory, Snapshot, export_snapshot, inspect_repository, inventory_repository
+from forgemesh.source_evidence import VerifiedEvidence
 from forgemesh.verification_fixture import BASELINE_SOURCE, REPAIRED_SOURCE, SOURCE_PATH
 from forgemesh.vector_index import IndexScope
 
@@ -35,6 +36,17 @@ class ScriptedDeveloper:
         return Generation("scripted-developer", json.dumps(action), None, None, 0, "stop")
 
 
+def fixture_development_inputs(
+    scope: IndexScope, snapshot: Snapshot, inventory: RepositoryInventory,
+) -> tuple[TaskPlan, tuple[VerifiedEvidence, ...]]:
+    plan = plan_task(
+        ScriptedPlanner(), TASK, repository_summary=REPOSITORY_SUMMARY, allowed_paths={SOURCE_PATH},
+    )
+    files = chunk_python_snapshot(scope.repo_id, snapshot, inventory)
+    index = BM25Index(scope, (chunk for file in files for chunk in file.symbol_chunks))
+    return plan, research(scope, snapshot, index, query="mean")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--case", choices=("normal", "out-of-scope"), default="normal")
@@ -48,12 +60,7 @@ def main() -> int:
         scope = IndexScope("developer-fixture", commit, 1)
         with export_snapshot(repo, commit, allowed_paths=paths) as snapshot:
             before = {item.path: snapshot.read_text(item.path) for item in snapshot.files}
-            plan = plan_task(
-                ScriptedPlanner(), TASK, repository_summary=REPOSITORY_SUMMARY, allowed_paths={SOURCE_PATH},
-            )
-            files = chunk_python_snapshot(scope.repo_id, snapshot, inventory)
-            index = BM25Index(scope, (chunk for file in files for chunk in file.symbol_chunks))
-            evidence = research(scope, snapshot, index, query="mean")
+            plan, evidence = fixture_development_inputs(scope, snapshot, inventory)
             started = perf_counter()
             try:
                 candidate = develop_patch(

@@ -1011,3 +1011,23 @@ The normal demo returns a patch candidate, with base and diff hashes, for
 `src/stats.py`. The out-of-scope demo asks to modify `tests/test_stats.py` and
 returns `PatchRejected`. Both report whether the snapshot and source checkout
 were unchanged. The demos run without Ollama.
+
+## Day 057 testing agent
+
+```sh
+uv run --locked --offline python -m examples.day057_testing_agent
+uv run --locked --offline python -m examples.day057_testing_agent --case remove-grading-test
+uv run --locked python -m unittest discover -s tests -p test_testing_agent.py -v
+```
+
+The testing agent can recommend the approved `pytest-mean-candidate`
+profile. The structured response only accepts that profile. Requests to
+change the grading checks, use another profile, or supply a verdict are
+rejected before execution.
+
+The normal demo takes the statistics developer candidate through the
+existing macOS fixture grader. The verifier independently runs the baseline
+and candidate profiles and reports the checks, verdict, and candidate diff
+hash. The grader accepts the exact approved statistics repair and stages the
+corresponding source and independent tests in its sandbox. The demo uses a
+scripted model. The focused unit tests use a fake executor.
