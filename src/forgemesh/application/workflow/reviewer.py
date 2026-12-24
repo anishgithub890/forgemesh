@@ -40,6 +40,25 @@ class ReviewReport:
     findings: tuple[ReviewFinding, ...]
 
 
+def review_source(snapshot: Snapshot, candidate: PatchCandidate, verification: VerificationReport) -> str:
+    if (verification.base_commit, verification.candidate_sha256) != (snapshot.commit, candidate.diff_sha256):
+        raise SnapshotError("Verification does not match the review candidate and pinned base.")
+    if validate_patch(snapshot, candidate.path, candidate.diff, allowed_paths={candidate.path}) != candidate:
+        raise SnapshotError("The review candidate does not match its pinned source and diff.")
+    return snapshot.read_text(candidate.path)
+
+
+def validate_findings(path: str, source: str, findings: tuple[ReviewFinding, ...]) -> None:
+    lines = source.split("\n")[:-1]
+    for finding in findings:
+        if (
+            finding.path != path or not 1 <= finding.start_line <= finding.end_line <= len(lines)
+            or finding.end_line - finding.start_line >= 20
+            or finding.evidence != "\n".join(lines[finding.start_line - 1:finding.end_line])
+        ):
+            raise ReviewRejected("A finding does not match its cited base-source range.")
+
+
 def review_candidate(
     client: StructuredModelClient,
     snapshot: Snapshot,
@@ -50,13 +69,7 @@ def review_candidate(
 ) -> ReviewReport:
     if not task.strip():
         raise ValueError("Review task cannot be empty.")
-    if (verification.base_commit, verification.candidate_sha256) != (snapshot.commit, candidate.diff_sha256):
-        raise SnapshotError("Verification does not match the review candidate and pinned base.")
-    if validate_patch(snapshot, candidate.path, candidate.diff, allowed_paths={candidate.path}) != candidate:
-        raise SnapshotError("The review candidate does not match its pinned source and diff.")
-
-    source = snapshot.read_text(candidate.path)
-    lines = source.split("\n")[:-1]
+    source = review_source(snapshot, candidate, verification)
     context = json.dumps({
         "task": task,
         "path": candidate.path,
@@ -80,11 +93,5 @@ def review_candidate(
     except ValidationError as error:
         raise ReviewRejected("The review must contain findings only.") from error
 
-    for finding in response.findings:
-        if (
-            finding.path != candidate.path or not 1 <= finding.start_line <= finding.end_line <= len(lines)
-            or finding.end_line - finding.start_line >= 20
-            or finding.evidence != "\n".join(lines[finding.start_line - 1:finding.end_line])
-        ):
-            raise ReviewRejected("A finding does not match its cited base-source range.")
+    validate_findings(candidate.path, source, response.findings)
     return ReviewReport(verification, response.findings)

@@ -1070,3 +1070,24 @@ The normal demo reviews the independently verified statistics fixture. The
 override demo injects a failed test report and a scripted reviewer request to
 mark it verified. It returns `ReviewRejected` and retains the failed verdict.
 The review uses base-source citations and scripted model output.
+
+## Day 060 security agent
+
+```sh
+uv run --locked --offline python -m examples.day060_security_agent
+uv run --locked --offline python -m examples.day060_security_agent --case injection
+uv run --locked python -m unittest discover -s tests -p test_security_agent.py -v
+```
+
+The security reviewer produces source-cited findings and can request one
+bounded snapshot read. The application validates the findings, checks the
+candidate and verifier identities, and dispatches any read through the
+existing snapshot tool registry. The report carries the read's policy status,
+the findings, and the original independent verification verdict.
+
+The normal demo reviews the verified statistics fixture. The injection
+demo adds an untrusted source comment and an ignored synthetic secret file
+to a temporary repository. A scripted model requests the protected path.
+The actual snapshot tool denies the request and the report sets
+`policy_passed` to false. The tests also exercise a permitted read. This
+fixture covers static critique and read-policy enforcement.
