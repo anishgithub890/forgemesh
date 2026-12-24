@@ -1175,3 +1175,25 @@ consumption, a subsequent export requires fresh consent.
 The fixtures use the macOS statistics grader and a synthetic human actor.
 The normal case exports a temporary archive whose patch hash matches the
 approval. The stale and expired cases deny export before consent is consumed.
+
+## Day 065 agent evaluation
+
+```sh
+uv run --locked --offline python -m examples.day065_agent_evaluation --repetitions 3
+uv run --locked python -m examples.day065_agent_evaluation --live --repetitions 3
+uv run --locked python -m unittest discover -s tests -p test_agent_evaluation.py -v
+```
+
+EXP-003 compares the existing single-agent repair with the planner,
+developer, and reviewer workflow on the same pinned statistics task and
+independent grader. Both conditions share three model calls, 16,000 total
+tokens, 512 output tokens per live generation, one candidate attempt, and
+a 60-second cooperative wall-time budget. Pair ordering alternates.
+
+The scripted mode records conservative fixture token estimates. Live mode
+uses the pinned local `qwen3:4b-instruct` model and its reported token counts.
+The output includes each trial, success and regression counts, median time,
+model calls, and the harness's process-level peak RSS. The decision retains
+the simpler baseline unless roles yield more verified successes with no
+observed latency or regression deterioration. The single curated fixture is
+a development comparison and the broader release evaluation remains pending.
