@@ -1051,3 +1051,22 @@ Both demos inject the initial test failure. The normal demo proposes the
 approved repair and verifies it using the macOS fixture grader. The repeated
 case injects the same failed check for a different patch and reports
 `repeated_failure` after one replacement. Both use a scripted developer model.
+
+## Day 059 reviewer agent
+
+```sh
+uv run --locked --offline python -m examples.day059_reviewer_agent
+uv run --locked --offline python -m examples.day059_reviewer_agent --case override
+uv run --locked python -m unittest discover -s tests -p test_reviewer_agent.py -v
+```
+
+The reviewer consumes a single validated patch and its matching independent
+verification report. Findings contain a severity, file, inclusive base-source
+line range, exact excerpt, and summary. The application verifies the quoted
+source against the pinned snapshot and retains the verifier's report as the
+verdict authority. Fields that try to set a verdict are rejected.
+
+The normal demo reviews the independently verified statistics fixture. The
+override demo injects a failed test report and a scripted reviewer request to
+mark it verified. It returns `ReviewRejected` and retains the failed verdict.
+The review uses base-source citations and scripted model output.
