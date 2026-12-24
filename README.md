@@ -1091,3 +1091,24 @@ to a temporary repository. A scripted model requests the protected path.
 The actual snapshot tool denies the request and the report sets
 `policy_passed` to false. The tests also exercise a permitted read. This
 fixture covers static critique and read-policy enforcement.
+
+## Day 061 checkpointing
+
+```sh
+uv run --locked --offline python -m examples.day061_checkpointing
+uv run --locked --offline python -m examples.day061_checkpointing --case uncertain
+uv run --locked --offline python -m examples.day061_checkpointing --case reconcile
+uv run --locked python -m unittest discover -s tests -p test_checkpointing.py -v
+```
+
+`CheckpointStore` persists a run's repository, pinned commit, stage, version,
+completed-action count, and pending action ID in local SQLite. Each transition
+and its ordered event commit in the same transaction. A stale checkpoint
+cannot claim or complete an action. Persist an intent before dispatching,
+then store the output receipt hash after independently confirming completion.
+
+The fixture reopens its database after an interrupted run. A known completed
+action is skipped on resume. A pending action with a matching external receipt
+is reconciled. A pending action with missing or unusable receipt evidence
+ends as `unresolved` and retains the action intent. The demo uses temporary
+SQLite and synthetic receipt files and runs without Ollama.
