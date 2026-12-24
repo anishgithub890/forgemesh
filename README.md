@@ -1112,3 +1112,24 @@ action is skipped on resume. A pending action with a matching external receipt
 is reconciled. A pending action with missing or unusable receipt evidence
 ends as `unresolved` and retains the action intent. The demo uses temporary
 SQLite and synthetic receipt files and runs without Ollama.
+
+## Day 062 memory
+
+```sh
+uv run --locked --offline python -m examples.day062_memory
+uv run --locked --offline python -m examples.day062_memory --case expiry
+uv run --locked --offline python -m examples.day062_memory --case isolation
+uv run --locked python -m unittest discover -s tests -p test_memory.py -v
+```
+
+The SQLite observation store accepts verified source evidence with its
+originating run ID. It persists citation metadata, content hashes, and
+absolute expiry timestamps. Recall filters by repository, commit, and
+freshness, then revalidates the cited source bytes against the supplied
+snapshot. Source text is recovered on demand from that snapshot.
+
+The demos use an injected clock and a temporary pinned Git fixture. The
+normal case reopens the database and recalls one observation. The expiry
+case returns zero at the exact TTL boundary. The isolation case checks that
+another repository and a newer commit each return zero observations.
+Callers can also delete observations within their repository and commit.

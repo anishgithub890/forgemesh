@@ -54,24 +54,39 @@ def verify_evidence(
             data = snapshot.read_text(chunk.path).encode("utf-8")
             files[chunk.path] = data, source_line_offsets(data)
         data, starts = files[chunk.path]
-        verified.append(VerifiedEvidence(candidate, _verify_citation(chunk, data, starts)))
+        citation = SourceCitation(
+            chunk.chunk_id, chunk.repo_id, chunk.commit, chunk.path, chunk.start_byte, chunk.end_byte,
+            chunk.start_line, chunk.end_line, chunk.text_sha256,
+        )
+        if _read_verified(citation, data, starts) != chunk.text:
+            raise SnapshotError("Context evidence does not match its cited source bytes and lines.")
+        verified.append(VerifiedEvidence(candidate, citation))
     return tuple(verified)
 
 
-def _verify_citation(chunk: CodeChunk, data: bytes, starts: list[int]) -> SourceCitation:
-    start, end = chunk.start_byte, chunk.end_byte
+def read_citation(scope: IndexScope, snapshot: Snapshot, citation: SourceCitation) -> str:
+    """Recover exact source text from a citation without storing the text."""
+    if scope.commit != snapshot.commit or (citation.repo_id, citation.commit) != (scope.repo_id, scope.commit):
+        raise SnapshotError("Context evidence does not match the pinned repository and commit.")
+    data = snapshot.read_text(citation.path).encode("utf-8")
+    return _read_verified(citation, data, source_line_offsets(data))
+
+
+def _read_verified(citation: SourceCitation, data: bytes, starts: list[int]) -> str:
+    start, end = citation.start_byte, citation.end_byte
     if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(data):
         raise SnapshotError("Context evidence has an invalid source byte range.")
     exact = data[start:end]
     if (
-        type(chunk.start_line) is not int or type(chunk.end_line) is not int
-        or (chunk.start_line, chunk.end_line) != (bisect_right(starts, start), bisect_right(starts, end - 1))
-        or exact != chunk.text.encode("utf-8") or hashlib.sha256(exact).hexdigest() != chunk.text_sha256
+        type(citation.start_line) is not int or type(citation.end_line) is not int
+        or (citation.start_line, citation.end_line) != (bisect_right(starts, start), bisect_right(starts, end - 1))
+        or hashlib.sha256(exact).hexdigest() != citation.text_sha256
     ):
         raise SnapshotError("Context evidence does not match its cited source bytes and lines.")
-    if chunk.chunk_id != chunk_identity(chunk.repo_id, chunk.commit, chunk.path, start, end, chunk.text_sha256):
+    identity = chunk_identity(citation.repo_id, citation.commit, citation.path, start, end, citation.text_sha256)
+    if citation.chunk_id != identity:
         raise SnapshotError("Context evidence chunk ID does not match its pinned source range.")
-    return SourceCitation(
-        chunk.chunk_id, chunk.repo_id, chunk.commit, chunk.path, start, end,
-        chunk.start_line, chunk.end_line, chunk.text_sha256,
-    )
+    try:
+        return exact.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise SnapshotError("Context evidence does not identify complete UTF-8 text.") from error
