@@ -1133,3 +1133,25 @@ normal case reopens the database and recalls one observation. The expiry
 case returns zero at the exact TTL boundary. The isolation case checks that
 another repository and a newer commit each return zero observations.
 Callers can also delete observations within their repository and commit.
+
+## Day 063 parallel reads
+
+```sh
+uv run --locked --offline python -m examples.day063_parallel_reads
+uv run --locked --offline python -m examples.day063_parallel_reads --case serial
+uv run --locked --offline python -m examples.day063_parallel_reads --case deadline
+uv run --locked python -m unittest discover -s tests -p test_parallel_reads.py -v
+```
+
+`parallel_research` runs trusted cooperative asynchronous retrieval branches
+with a per-batch concurrency limit, per-branch evidence limit, and a single
+monotonic deadline. Each result is verified against the pinned repository
+and snapshot before return. Successful results retain input branch order.
+On timeout or branch failure the task group cancels and joins the remaining
+workers, and the batch returns an error.
+
+The fixture uses local BM25 lookups with simulated asynchronous read latency.
+The default allows two active branches. The serial case uses one worker, and
+the deadline case cancels both active reads before admitting queued branches.
+Deadline enforcement relies on cooperative asynchronous branches. Synchronous
+CPU or filesystem work runs within its worker's event-loop turn.
