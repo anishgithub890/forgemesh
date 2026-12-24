@@ -1155,3 +1155,23 @@ The default allows two active branches. The serial case uses one worker, and
 the deadline case cancels both active reads before admitting queued branches.
 Deadline enforcement relies on cooperative asynchronous branches. Synchronous
 CPU or filesystem work runs within its worker's event-loop turn.
+
+## Day 064 human review
+
+```sh
+uv run --locked --offline python -m examples.day064_human_review
+uv run --locked --offline python -m examples.day064_human_review --case stale
+uv run --locked --offline python -m examples.day064_human_review --case expired
+uv run --locked python -m unittest discover -s tests -p test_approval.py -v
+```
+
+`ApprovalStore` records explicit local consent for a verified candidate and
+its exact base commit, diff hash, repository, run, actor, export destination,
+and expiry. Export checks the complete scope and atomically consumes the
+approval before calling the existing review-archive exporter. That exporter
+revalidates the patch and current source checkout. If an export fails after
+consumption, a subsequent export requires fresh consent.
+
+The fixtures use the macOS statistics grader and a synthetic human actor.
+The normal case exports a temporary archive whose patch hash matches the
+approval. The stale and expired cases deny export before consent is consumed.
