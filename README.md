@@ -1197,3 +1197,26 @@ model calls, and the harness's process-level peak RSS. The decision retains
 the simpler baseline unless roles yield more verified successes with no
 observed latency or regression deterioration. The single curated fixture is
 a development comparison and the broader release evaluation remains pending.
+
+## Day 066 failure recovery
+
+```sh
+uv run --locked --offline python -m examples.day066_failure_recovery
+uv run --locked --offline python -m examples.day066_failure_recovery --case runtime
+uv run --locked --offline python -m examples.day066_failure_recovery --case profile
+uv run --locked --offline python -m examples.day066_failure_recovery --case checkpoint
+uv run --locked python -m unittest discover -s tests -p test_failure_recovery.py -v
+```
+
+The EXP-005 development fixture compares a one-attempt runtime baseline with
+bounded recovery and injects a persistent outage, exhausted deadline, failed
+grading profile, inconsistent checkpoint, and interrupted action with a
+confirmed receipt. Runtime faults, backoff, and grader failures are injected
+locally. The checkpoint and receipt operations use actual SQLite and files.
+
+Checkpoint loading now reconstructs the run from contiguous events and
+matching intent/completion pairs. A mismatch raises `CheckpointCorrupt`.
+Recovery can also require the original repository and base commit. The
+fixture stops corrupted or exhausted runs as unresolved and resumes a
+confirmed completed action without dispatching it again. A logical checkpoint
+inconsistency is detected by comparing persisted state and event history.

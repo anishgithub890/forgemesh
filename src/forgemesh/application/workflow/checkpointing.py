@@ -15,6 +15,10 @@ class CheckpointConflict(ValueError):
     """The checkpoint is stale or the requested action conflicts with run state."""
 
 
+class CheckpointCorrupt(CheckpointConflict):
+    """The persisted state is inconsistent with its action history."""
+
+
 @dataclass(frozen=True)
 class Checkpoint:
     run_id: str
@@ -80,9 +84,17 @@ class CheckpointStore:
             self._event(db, state, "created")
         return state
 
-    def load(self, run_id: str) -> Checkpoint:
+    def load(
+        self, run_id: str, *, repo_id: str | None = None, base_commit: str | None = None,
+    ) -> Checkpoint:
+        if (repo_id is None) != (base_commit is None):
+            raise ValueError("Recovery scope needs both repository and base commit.")
         with self._connection() as db:
-            return self._load(db, run_id)
+            db.execute("BEGIN")
+            state = self._load(db, run_id)
+            if repo_id is not None and (state.repo_id, state.base_commit) != (repo_id, base_commit):
+                raise CheckpointCorrupt("Checkpoint scope does not match the recovery request.")
+            return state
 
     @staticmethod
     def _load(db: sqlite3.Connection, run_id: str) -> Checkpoint:
@@ -92,15 +104,24 @@ class CheckpointStore:
         ).fetchone()
         if row is None:
             raise KeyError(run_id)
-        return Checkpoint(run_id, row[0], row[1], Stage(row[2]), *row[3:])
+        try:
+            state = Checkpoint(run_id, row[0], row[1], Stage(row[2]), *row[3:])
+        except ValueError as error:
+            raise CheckpointCorrupt("Checkpoint contains an unknown workflow stage.") from error
+        _validate_history(state, CheckpointStore._events(db, run_id))
+        return state
 
     def events(self, run_id: str) -> tuple[CheckpointEvent, ...]:
         with self._connection() as db:
-            rows = db.execute(
-                "SELECT sequence, kind, action, action_id, output_sha256 "
-                "FROM checkpoint_events WHERE run_id = ? ORDER BY sequence", (run_id,),
-            )
-            return tuple(CheckpointEvent(*row) for row in rows)
+            return self._events(db, run_id)
+
+    @staticmethod
+    def _events(db: sqlite3.Connection, run_id: str) -> tuple[CheckpointEvent, ...]:
+        rows = db.execute(
+            "SELECT sequence, kind, action, action_id, output_sha256 "
+            "FROM checkpoint_events WHERE run_id = ? ORDER BY sequence", (run_id,),
+        )
+        return tuple(CheckpointEvent(*row) for row in rows)
 
     def begin_action(self, state: Checkpoint, action: str) -> Checkpoint:
         if state.pending_action is not None or state.stage not in (Stage.QUEUED, Stage.ACTING):
@@ -167,3 +188,64 @@ class CheckpointStore:
             "INSERT INTO checkpoint_events VALUES (?, ?, ?, ?, ?, ?)",
             (state.run_id, state.version, kind, action, action_id, output_sha256),
         )
+
+
+def _matches_pending(state: Checkpoint, event: CheckpointEvent) -> bool:
+    return (
+        state.stage == Stage.ACTING
+        and state.pending_action is not None
+        and (event.action, event.action_id) == (state.pending_action, state.action_id)
+    )
+
+
+def _validate_history(state: Checkpoint, events: tuple[CheckpointEvent, ...]) -> None:
+    """Reconstruct progress from committed intents and their matching outcomes."""
+    if (
+        not isinstance(state.repo_id, str) or not state.repo_id.strip()
+        or not isinstance(state.base_commit, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", state.base_commit)
+        or type(state.version) is not int or type(state.completed_actions) is not int
+        or not events or state.version != len(events) - 1
+        or events[0] != CheckpointEvent(0, "created", None, None, None)
+    ):
+        raise CheckpointCorrupt("Checkpoint history is missing or inconsistent.")
+
+    replayed = Checkpoint(state.run_id, state.repo_id, state.base_commit)
+    used_ids: set[str] = set()
+    for sequence, event in enumerate(events[1:], 1):
+        if event.sequence != sequence:
+            raise CheckpointCorrupt("Checkpoint event sequence is not contiguous.")
+        if event.kind == "intent":
+            if (
+                replayed.stage not in (Stage.QUEUED, Stage.ACTING) or replayed.pending_action is not None
+                or not isinstance(event.action, str) or not event.action.strip()
+                or not isinstance(event.action_id, str) or not re.fullmatch(r"[0-9a-f]{32}", event.action_id)
+                or event.action_id in used_ids or event.output_sha256 is not None
+            ):
+                raise CheckpointCorrupt("Checkpoint contains an invalid action intent.")
+            used_ids.add(event.action_id)
+            replayed = replace(replayed, stage=Stage.ACTING, pending_action=event.action, action_id=event.action_id)
+        elif event.kind in ("completed", "reconciled"):
+            if (
+                not _matches_pending(replayed, event) or not isinstance(event.output_sha256, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", event.output_sha256)
+            ):
+                raise CheckpointCorrupt("Checkpoint contains a completion without matching intent.")
+            replayed = replace(
+                replayed, completed_actions=replayed.completed_actions + 1, pending_action=None, action_id=None,
+            )
+        elif event.kind == "uncertain":
+            if not _matches_pending(replayed, event) or event.output_sha256 is not None:
+                raise CheckpointCorrupt("Checkpoint contains an invalid uncertain outcome.")
+            replayed = replace(replayed, stage=Stage.UNRESOLVED)
+        elif event.kind == "finished":
+            if (
+                replayed.stage != Stage.ACTING or replayed.pending_action is not None or not replayed.completed_actions
+                or (event.action, event.action_id, event.output_sha256) != (None, None, None)
+            ):
+                raise CheckpointCorrupt("Checkpoint contains an invalid terminal event.")
+            replayed = replace(replayed, stage=Stage.FINISHED)
+        else:
+            raise CheckpointCorrupt("Checkpoint contains an unknown event.")
+        replayed = replace(replayed, version=sequence)
+    if replayed != state:
+        raise CheckpointCorrupt("Checkpoint state does not match committed action history.")
