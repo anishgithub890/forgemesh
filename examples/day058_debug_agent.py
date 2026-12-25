@@ -63,7 +63,7 @@ def main() -> int:
 
             def repair(_candidate: PatchCandidate, feedback: RepairFeedback) -> PatchCandidate:
                 feedback_log.append(feedback)
-                task = TASK + "\nIndependent check feedback: " + json.dumps(asdict(feedback))
+                task = TASK + "\nIndependent check feedback: " + json.dumps(feedback.model_payload())
                 new_source = REPAIRED_SOURCE if args.case == "normal" else REPAIRED_SOURCE.replace(
                     "return 0.0", "return -1.0",
                 )

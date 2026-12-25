@@ -1220,3 +1220,23 @@ Recovery can also require the original repository and base commit. The
 fixture stops corrupted or exhausted runs as unresolved and resumes a
 confirmed completed action without dispatching it again. A logical checkpoint
 inconsistency is detected by comparing persisted state and event history.
+
+## Day 067 self correction
+
+```sh
+uv run --locked --offline python -m examples.day067_self_correction
+uv run --locked --offline python -m examples.day067_self_correction --case repeated-patch
+uv run --locked python -m unittest discover -s tests -p test_self_correction.py -v
+```
+
+The debug loop classifies independent grader evidence into acceptance,
+regression, multiple-check failures, timeout, cancellation, candidate
+rejection, or incomplete evidence. Actionable repair feedback contains the
+category, approved failed-check IDs, and remaining replacement budget.
+Incomplete or inconsistent evidence ends the run as unresolved.
+
+All previously attempted patch hashes are tracked for the run. An unchanged
+proposal or a return to an earlier patch stops before another verification.
+The normal demo injects an initial failed check, then verifies the corrected
+fixture with the macOS grader. The repeated-patch demo injects different
+failed checks for two patches and rejects a return to the original hash.
