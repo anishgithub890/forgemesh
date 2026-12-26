@@ -6,7 +6,9 @@ from importlib.metadata import PackageNotFoundError
 from typing import Literal
 
 from forgemesh.application.patches import PatchCandidate, PatchRejected, propose_patch
-from forgemesh.executor import CheckResult, ExecutionResult, SandboxExecutor, SandboxUnavailable, grader_revision
+from forgemesh.executor import (
+    CheckResult, ExecutionResult, SandboxExecutor, SandboxUnavailable, grader_manifest_digest, grader_revision,
+)
 from forgemesh.repository import Snapshot, SnapshotError
 from forgemesh.verification_fixture import (
     ACCEPTANCE_ID,
@@ -29,6 +31,8 @@ class StageEvidence:
     duration_seconds: float
     output_sha256: str
     output_truncated: bool
+    grader_manifest_sha256: str | None = None
+    grader_integrity: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -47,6 +51,7 @@ def _evidence(profile: str, result: ExecutionResult) -> StageEvidence:
         profile, result.status, result.exit_code, result.checks,
         tuple(check.test_id for check in result.checks or () if check.outcome in {"failed", "error"}),
         result.duration_seconds, hashlib.sha256(result.output.encode()).hexdigest(), result.output_truncated,
+        result.grader_manifest_sha256, result.grader_integrity,
     )
 
 
@@ -70,6 +75,7 @@ def verify_fixture_candidate(
     executor: SandboxExecutor,
     *,
     candidate_timeout_seconds: float = 10.0,
+    require_grader_integrity: bool = False,
 ) -> VerificationReport:
     try:
         digest = hashlib.sha256(candidate.diff.encode("utf-8")).hexdigest()
@@ -92,6 +98,8 @@ def verify_fixture_candidate(
         report = replace(report, profile_revision=grader_revision())
         baseline = _evidence(BASELINE_PROFILE, executor.run(BASELINE_PROFILE))
         report = replace(report, baseline=baseline)
+        if not _grader_matches(baseline, require_grader_integrity):
+            return replace(report, verdict="failed", detail="Baseline grader manifest integrity failed.")
         if completed_fixture_checks(baseline) != {REGRESSION_ID: "passed", ACCEPTANCE_ID: "failed"}:
             return replace(report, detail="Baseline did not establish the expected failure and regression pass.")
 
@@ -101,9 +109,17 @@ def verify_fixture_candidate(
         return replace(report, detail=f"Grader is unavailable: {error}")
 
     report = replace(report, candidate=stage)
+    if not _grader_matches(stage, require_grader_integrity):
+        return replace(report, verdict="failed", detail="Candidate grader manifest integrity failed.")
     outcomes = completed_fixture_checks(stage)
     if outcomes is None:
         return replace(report, detail=f"Candidate check did not produce complete evidence (status: {stage.status}).")
     if stage.failure_ids:
         return replace(report, verdict="failed", detail="The candidate failed an independent check.")
     return replace(report, verdict="verified", detail="Acceptance and regression checks passed.")
+
+
+def _grader_matches(stage: StageEvidence, required: bool) -> bool:
+    if stage.grader_integrity is None and stage.grader_manifest_sha256 is None:
+        return not required
+    return stage.grader_integrity is True and stage.grader_manifest_sha256 == grader_manifest_digest()

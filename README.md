@@ -1240,3 +1240,22 @@ proposal or a return to an earlier patch stops before another verification.
 The normal demo injects an initial failed check, then verifies the corrected
 fixture with the macOS grader. The repeated-patch demo injects different
 failed checks for two patches and rejects a return to the original hash.
+
+## Day 068 independent grading
+
+```sh
+uv run --locked --offline python -m examples.day068_independent_grading
+uv run --locked --offline python -m examples.day068_independent_grading --case alter-tests
+uv run --locked python -m unittest discover -s tests -p test_independent_grading.py -v
+```
+
+The macOS fixture executor stages the trusted test file outside the
+candidate workspace. It hashes the grader manifest before and after every
+grading run. The strict independent grading entry point requires matching
+manifest evidence for both baseline and candidate, and fingerprints the
+baseline evidence, candidate evidence, and complete verification report.
+
+The normal fixture verifies the approved statistics patch. A repository
+test edit is rejected before grader dispatch and produces
+`policy_passed: false`. This remains a curated fixture grader for the
+approved statistics repair.

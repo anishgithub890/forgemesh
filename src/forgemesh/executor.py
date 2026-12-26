@@ -98,6 +98,8 @@ class ExecutionResult:
     output: str
     output_truncated: bool
     checks: tuple[CheckResult, ...] | None = None
+    grader_manifest_sha256: str | None = None
+    grader_integrity: bool | None = None
 
 
 class SandboxExecutor(Protocol):
@@ -115,6 +117,25 @@ def grader_revision() -> str:
         "executor_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
     }, sort_keys=True)
     return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def grader_manifest_digest() -> str:
+    manifest = {"test_independent_stats.py": hashlib.sha256(GRADER_TESTS.encode("utf-8")).hexdigest()}
+    return hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+
+
+def _staged_grader_digest(grader: Path) -> str | None:
+    try:
+        files = list(grader.iterdir())
+        if len(files) != 1 or files[0].name != "test_independent_stats.py":
+            return None
+        test_file = files[0]
+        if not test_file.is_file() or test_file.is_symlink():
+            return None
+        manifest = {test_file.name: hashlib.sha256(test_file.read_bytes()).hexdigest()}
+        return hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
+    except OSError:
+        return None
 
 
 def _read_checks(report: Path) -> tuple[CheckResult, ...] | None:
@@ -237,12 +258,17 @@ class MacOSFixtureExecutor:
             (workspace / "fixture.txt").write_text("synthetic fixture\n", encoding="utf-8")
             (workspace / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
             grader = None
+            manifest_before = None
             report = scratch / "junit.xml"
             if profile in GRADER_SOURCES:
                 grader = root / "grader"
                 grader.mkdir()
                 test_file = grader / "test_independent_stats.py"
                 test_file.write_text(GRADER_TESTS, encoding="utf-8")
+                manifest_before = _staged_grader_digest(grader)
+                if manifest_before != grader_manifest_digest():
+                    return ExecutionResult("failed", 1, 0.0, "", False,
+                                           grader_manifest_sha256=manifest_before, grader_integrity=False)
                 (workspace / "stats.py").write_text(GRADER_SOURCES[profile], encoding="utf-8")
                 pytest_args = [*PYTEST_FLAGS, "--junitxml", str(report), str(test_file)]
             else:
@@ -260,6 +286,10 @@ class MacOSFixtureExecutor:
                 "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
             }
             result = _run_process(command, workspace, env, timeout_seconds, cancel)
-            if grader is not None and result.exit_code in (0, 1):
-                return replace(result, checks=_read_checks(report))
+            if grader is not None:
+                manifest_after = _staged_grader_digest(grader)
+                integrity = manifest_before == manifest_after == grader_manifest_digest()
+                checks = _read_checks(report) if integrity and result.exit_code in (0, 1) else None
+                return replace(result, checks=checks, grader_manifest_sha256=manifest_after,
+                               grader_integrity=integrity)
             return result
